@@ -509,6 +509,7 @@ export function SpaceLauncherPage() {
       {/* Spacious macOS native header */}
       <PageHeader
         title="快捷启动"
+        subtitle="按住先导键 + 字母直达应用与目录，支持多级分组与防盲打误触。"
         toggle={{
           checked: l().enabled,
           disabled: !config().masterEnabled,
@@ -591,7 +592,11 @@ export function SpaceLauncherPage() {
       </If>
 
       {/* Leader key settings */}
-      <GlassCard icon="keyboard" title="先导键与触发方式">
+      <GlassCard
+        icon="keyboard"
+        title="先导键与触发方式"
+        subtitle={`按住 ${formatLeaderKey(l().leaderKey)} + 字母触发直达，短按照常输入。`}
+      >
         <View style={{ gap: 16 }}>
           <FeatureIllustration
             name="launcher-space-hold"
@@ -661,7 +666,11 @@ export function SpaceLauncherPage() {
       </GlassCard>
 
       {/* Anti-misfire Tap-Hold engine card with visual timeline illustration */}
-      <GlassCard icon="shield" title="Tap-Hold 防高速打字误触引擎">
+      <GlassCard
+        icon="shield"
+        title="Tap-Hold 防高速打字误触引擎"
+        subtitle="结合打字冷却与松键顺序判定，避免盲打吞空格或误触。"
+      >
         <View style={{ gap: 16 }}>
           <FeatureIllustration
             name="launcher-tap-hold-timeline"
@@ -708,6 +717,7 @@ export function SpaceLauncherPage() {
       <GlassCard
         icon="launcher"
         title="按键直达映射"
+        subtitle="支持单键直达，或建分组实现两级触发（如 F → D）。"
         badge={
           runtimeState() === "needsAuth"
             ? `待授权 · ${l().bindings.filter((b) => b.enabled).length} 项配置`
@@ -1399,6 +1409,7 @@ export function SpaceLauncherPage() {
       <GlassCard
         icon="hud"
         title="液态玻璃浮动按键面板（HUD）"
+        subtitle="长按先导键延迟浮现按键列表，肌肉记忆盲按不打断。"
         headerRight={
           <GlassButton
             label={hudPreviewOpen() ? "关闭 HUD 预览" : "预览浮动 HUD"}

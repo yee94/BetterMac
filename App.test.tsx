@@ -99,7 +99,7 @@ test("navigates across all sections including multi-level quick launcher groups"
   await app.waitFor("鼠标增强");
   await app.waitFor("快捷启动");
 
-  await app.press("配置移动与缩放");
+  await app.press("自定义窗口操控");
   await app.waitFor("触发方式与任意位置拖移");
   await app.waitFor("智能吸附");
   await app.waitFor("调整窗口大小");

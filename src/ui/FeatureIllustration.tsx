@@ -1298,7 +1298,7 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
   const art = () => getArtwork(props.name, isDarkMode(), st());
   const pal = () => flatPalette(isDarkMode());
   const tick = signal(0);
-  const resizeZone = signal(4);
+  const resizeZone = signal(8);
   const layoutSize = signal<{ w: number; h: number } | null>(null);
 
   const stepIntervalMs = () => {
@@ -1520,20 +1520,19 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
         <If when={props.name === "window-resize" && st().resizeEnabled !== false}>
           {() => {
             const s = () => stage().scale;
-            const band = (v: number) => v < 0.15 ? 0 : v > 0.85 ? 2 : 1;
             const preview = (e: { position: { x: number; y: number } }) => {
-              const x = band(e.position.x / (260 * s()));
-              const y = band(e.position.y / (96 * s()));
-              resizeZone.set(y * 3 + x);
+              const left = e.position.x / (260 * s()) < 0.15;
+              const top = e.position.y / (96 * s()) < 0.15;
+              resizeZone.set((top ? 0 : 6) + (left ? 0 : 2));
             };
-            const handle = () => resizeZone() === 4 ? 8 : resizeZone();
-            const labels = ["↖ 左上角", "↑ 上边", "↗ 右上角", "← 左边", "↘ 右下角", "→ 右边", "↙ 左下角", "↓ 下边", "↘ 右下角"];
+            const handle = () => resizeZone();
+            const labels = ["↖ 左上角", "", "↗ 右上角", "", "", "", "↙ 左下角", "", "↘ 右下角"];
             return (
               <View
                 accessibilityLabel="缩放方向预览"
                 onMouseEnter={preview}
                 onMouseMove={preview}
-                onMouseLeave={() => resizeZone.set(4)}
+                onMouseLeave={() => resizeZone.set(8)}
                 style={{ position: "absolute", left: 299 * s(), top: 8 * s(), width: 260 * s(), height: 96 * s(), alignItems: "center", justifyContent: "center" }}
               >
                 <View style={{ pointerEvents: "none", position: "absolute", left: 0, top: 0, width: "100%", height: "100%", borderRadius: 10 * s(), borderWidth: 1.4 * s(), borderColor: accent() }} />

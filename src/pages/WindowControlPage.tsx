@@ -38,6 +38,7 @@ export function WindowControlPage() {
       {/* Spacious macOS native header */}
       <PageHeader
         title="窗口操控"
+        subtitle="在窗口任意位置按修饰键拖移、缩放，或拖到屏幕边缘自动吸附分屏。"
         toggle={{
           checked: w().enabled,
           disabled: !config().masterEnabled,
@@ -60,6 +61,11 @@ export function WindowControlPage() {
               ? "全局事件钩子未就绪"
               : "需要辅助功能授权"
           }
+          subtitle={
+            st().accessibilityTrusted
+              ? "请在系统设置中重新勾选 BetterMac 后生效。"
+              : "窗口拖移与缩放依赖辅助功能权限，授权后立即生效。"
+          }
           badge="待授权"
           badgeTone="warning"
           headerRight={
@@ -77,7 +83,7 @@ export function WindowControlPage() {
       </If>
 
       {/* Trigger mode & move modifiers */}
-      <GlassCard icon="move" title="触发方式与任意位置拖移">
+      <GlassCard icon="move" title="触发方式与任意位置拖移" subtitle="按住修饰键即可在窗口任意区域移动，支持拖动或免点击滑动。">
         <View style={{ gap: 16 }}>
           <FeatureIllustration
             name="window-drag"
@@ -125,7 +131,7 @@ export function WindowControlPage() {
         </View>
       </GlassCard>
 
-      <GlassCard icon="maximize" title="调整窗口大小">
+      <GlassCard icon="maximize" title="调整窗口大小" subtitle="拖动窗口任意位置均可自由调整宽高，靠近四边或四角会自动选择对应的角。">
         <View style={{ gap: 16 }}>
           <FeatureIllustration
             name="window-resize"
@@ -177,6 +183,7 @@ export function WindowControlPage() {
       <GlassCard
         icon="overview"
         title="智能吸附"
+        subtitle="拖动窗口到屏幕边缘或四角，松手自动分屏。"
         headerRight={
           <GlassSwitch
             checked={w().snapEnabled}
@@ -235,6 +242,7 @@ export function WindowControlPage() {
           <SettingRow
             icon="bolt"
             title="Electron / Chrome 流畅模式"
+            description="拖动时临时关闭辅助树，减少浏览器与 VS Code 掉帧。"
             badge="推荐"
             disabled={moduleDisabled()}
             right={

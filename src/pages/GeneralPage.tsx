@@ -69,7 +69,7 @@ export function GeneralPage(props: GeneralPageProps) {
   return (
     <View style={{ gap: 18 }}>
       {/* Spacious macOS native header */}
-      <PageHeader title="通用与系统" />
+      <PageHeader title="通用与系统" subtitle="启动行为、系统权限状态与冲突诊断。" />
 
       <GlassCard icon="general" title="应用行为">
         <View style={{ gap: 14 }}>
@@ -94,6 +94,7 @@ export function GeneralPage(props: GeneralPageProps) {
           <SettingRow
             icon="dock"
             title="动态程序坞与菜单栏常驻"
+            description="关窗后隐藏 Dock 图标，仅留菜单栏常驻。"
             badge="动态 Dock"
           />
           <GlassDivider />
@@ -108,6 +109,7 @@ export function GeneralPage(props: GeneralPageProps) {
       <GlassCard
         icon="shield"
         title="权限与冲突检查"
+        subtitle="以系统真实授权和事件钩子状态为准。"
         headerRight={<GlassButton label="刷新状态" compact onPress={refreshStatus} />}
       >
         <View style={{ gap: 14 }}>

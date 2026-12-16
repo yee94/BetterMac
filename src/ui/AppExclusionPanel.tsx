@@ -28,9 +28,14 @@ export function AppExclusionPanel(props: AppExclusionPanelProps) {
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 11, flex: 1 }}>
           <SettingIconBadge icon="ban" />
-          <Text style={{ fontSize: 13.5, fontWeight: "500", color: pal().textPrimary }}>
-            排除应用
-          </Text>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={{ fontSize: 13.5, fontWeight: "500", color: pal().textPrimary }}>
+              排除应用
+            </Text>
+            <Text style={{ fontSize: 12, color: pal().textSecondary }}>
+              名单内应用直通原始输入，不触发此模块。
+            </Text>
+          </View>
         </View>
         <GlassButton
           label={pickerOpen() ? "收起" : "添加应用"}

@@ -41,6 +41,7 @@ export function MouseEnhancePage() {
       {/* Spacious macOS native header */}
       <PageHeader
         title="鼠标增强"
+        subtitle="独立增强外接鼠标滚轮、平滑滚动、指针曲线与侧键，不干扰触控板。"
         toggle={{
           checked: m().enabled,
           disabled: !config().masterEnabled,
@@ -63,6 +64,11 @@ export function MouseEnhancePage() {
               ? "全局事件钩子未就绪"
               : "需要辅助功能授权"
           }
+          subtitle={
+            st().accessibilityTrusted
+              ? "请在系统设置中重新勾选 BetterMac 后生效。"
+              : "鼠标滚轮与侧键增强依赖辅助功能权限，授权后立即生效。"
+          }
           badge="待授权"
           badgeTone="warning"
           headerRight={
@@ -80,7 +86,7 @@ export function MouseEnhancePage() {
       </If>
 
       {/* Scrolling card with 120Hz interpolation guide */}
-      <GlassCard icon="scrollVertical" title="滚轮方向与平滑滚动">
+      <GlassCard icon="scrollVertical" title="滚轮方向与平滑滚动" subtitle="仅作用于外接离散滚轮，触控板与妙控鼠标保持原生。">
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="mouse-scroll"
@@ -226,7 +232,7 @@ export function MouseEnhancePage() {
       </GlassCard>
 
       {/* Pointer & micro-switch with curve + debounce illustration */}
-      <GlassCard icon="gauge" title="指针曲线与微动保护">
+      <GlassCard icon="gauge" title="指针曲线与微动保护" subtitle="移除指针非线性加速，过滤老化微动误双击。">
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="mouse-pointer"
@@ -301,7 +307,7 @@ export function MouseEnhancePage() {
         </View>
       </GlassCard>
 
-      <GlassCard icon="gesture" title="Control + 右键手势">
+      <GlassCard icon="gesture" title="Control + 右键手势" subtitle="按住 Control 和右键四向滑动，拖回起点可取消。">
         <SettingRow
           icon="gesture"
           title="四向滑动"
@@ -319,7 +325,7 @@ export function MouseEnhancePage() {
       </GlassCard>
 
       {/* Button mapping with side-button diagram */}
-      <GlassCard icon="mouse" title="鼠标按键映射">
+      <GlassCard icon="mouse" title="鼠标按键映射" subtitle="自定义外接鼠标侧键与中键动作。">
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="mouse-buttons"

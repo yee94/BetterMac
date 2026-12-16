@@ -1,7 +1,7 @@
 import { Image, Text, View } from "nsh";
 import { GlassButton } from "./GlassButton";
 import brandIconImg from "../../assets/artwork/brand-icon.png";
-import { liquidGlassPill, springMotion, usePalette } from "../theme/tokens";
+import { usePalette } from "../theme/tokens";
 import { GlassSwitch } from "./GlassSwitch";
 
 export const BRAND_ICON_SRC = brandIconImg;
@@ -64,29 +64,6 @@ export function PageHeader(props: PageHeaderProps) {
     return t.checked && !t.disabled ? "active" : "off";
   };
 
-  const dotColor = () => {
-    const p = pal();
-    const state = runtimeState();
-    if (state === "active") return p.success;
-    if (state === "needsAuth") return p.warning;
-    return p.textMuted;
-  };
-
-  const statusLabel = () => {
-    const state = runtimeState();
-    if (state === "active") return "已生效";
-    if (state === "needsAuth") return "待授权";
-    return "已暂停";
-  };
-
-  const statusColor = () => {
-    const p = pal();
-    const state = runtimeState();
-    if (state === "needsAuth") return p.warning;
-    if (state === "off") return p.textSecondary;
-    return p.textPrimary;
-  };
-
   return (
     <View
       style={{
@@ -117,48 +94,48 @@ export function PageHeader(props: PageHeaderProps) {
       </View>
 
       <If when={Boolean(props.toggle)}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <If when={runtimeState() === "needsAuth"}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                paddingHorizontal: 9,
+                paddingVertical: 4,
+                borderRadius: 999,
+                backgroundColor: pal().warningSoft,
+              }}
+            >
+              <View
+                style={{
+                  width: 5.5,
+                  height: 5.5,
+                  borderRadius: 999,
+                  backgroundColor: pal().warning,
+                }}
+              />
+              <Text style={{ fontSize: 11.5, fontWeight: "600", color: pal().warning }}>
+                待授权
+              </Text>
+            </View>
+          </If>
+
           <If when={runtimeState() === "needsAuth" && Boolean(props.toggle?.onRequestAuth)}>
-            <GlassButton compact
+            <GlassButton
+              compact
               label="前往授权"
               onPress={() => props.toggle?.onRequestAuth?.()}
               accessibilityLabel="请求系统授权"
             />
           </If>
 
-          <View
-            style={[
-              liquidGlassPill("glass", 999),
-              {
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 9,
-                paddingLeft: 13,
-                paddingRight: 7,
-                paddingVertical: 5.5,
-              },
-            ]}
-          >
-            <View
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: 999,
-                backgroundColor: dotColor(),
-                opacity: runtimeState() === "off" ? 0.45 : 1,
-                ...springMotion("background-color, opacity"),
-              }}
-            />
-            <Text style={{ fontSize: 12, fontWeight: "600", color: statusColor() }}>
-              {statusLabel()}
-            </Text>
-            <GlassSwitch
-              checked={props.toggle!.checked}
-              disabled={props.toggle!.disabled}
-              accessibilityLabel={props.toggle!.label}
-              onChange={props.toggle!.onChange}
-            />
-          </View>
+          <GlassSwitch
+            checked={props.toggle!.checked}
+            disabled={props.toggle!.disabled}
+            accessibilityLabel={props.toggle!.label}
+            onChange={props.toggle!.onChange}
+          />
         </View>
       </If>
     </View>

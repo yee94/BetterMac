@@ -98,8 +98,10 @@ impl ResizeEdges {
     };
 }
 
-/// Determine which edges/corners to pull based on cursor position inside the window.
-/// Only the outer 15% of each axis grabs an edge. The center always pulls bottom-right.
+/// Determine which corner to pull based on cursor position inside the window.
+/// Only the outer 15% of each axis grabs an edge; the other axis defaults to the
+/// bottom/right edge, so every drag point resizes width and height freely instead
+/// of locking to a single axis.
 pub fn detect_resize_edges(origin: Point2D, size: Size2D, cursor: Point2D) -> ResizeEdges {
     const BAND: f64 = 0.15;
     if size.width <= 1.0 || size.height <= 1.0 {
@@ -107,16 +109,13 @@ pub fn detect_resize_edges(origin: Point2D, size: Size2D, cursor: Point2D) -> Re
     }
     let rx = (cursor.x - origin.x) / size.width;
     let ry = (cursor.y - origin.y) / size.height;
-    let edges = ResizeEdges {
-        left: rx < BAND,
-        right: rx > 1.0 - BAND,
-        top: ry < BAND,
-        bottom: ry > 1.0 - BAND,
-    };
-    if edges.left || edges.right || edges.top || edges.bottom {
-        edges
-    } else {
-        ResizeEdges::BOTTOM_RIGHT
+    let left = rx < BAND;
+    let top = ry < BAND;
+    ResizeEdges {
+        left,
+        right: !left,
+        top,
+        bottom: !top,
     }
 }
 
@@ -167,7 +166,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn edge_bands_choose_eight_directions_and_center_always_pulls_bottom_right() {
+    fn every_zone_resolves_to_a_corner_without_single_axis_resize() {
         let origin = Point2D {
             x: -500.0,
             y: 120.0,
@@ -176,7 +175,7 @@ mod tests {
             width: 1000.0,
             height: 600.0,
         };
-        let at = |x, y| {
+        let at = |x: f64, y: f64| {
             detect_resize_edges(
                 origin,
                 size,
@@ -187,9 +186,9 @@ mod tests {
             )
         };
         for (y, row) in [
-            (89.0, [(-1, -1), (0, -1), (1, -1)]),
-            (300.0, [(-1, 0), (1, 1), (1, 0)]),
-            (511.0, [(-1, 1), (0, 1), (1, 1)]),
+            (89.0, [(-1, -1), (1, -1), (1, -1)]),
+            (300.0, [(-1, 1), (1, 1), (1, 1)]),
+            (511.0, [(-1, 1), (1, 1), (1, 1)]),
         ] {
             for (x, (dx, dy)) in [149.0, 500.0, 851.0].into_iter().zip(row) {
                 assert_eq!(
@@ -204,12 +203,15 @@ mod tests {
             }
         }
         for (x, y) in [
+            (149.0, 89.0),
             (150.0, 90.0),
+            (500.0, 300.0),
             (850.0, 510.0),
             (210.0, 132.0),
             (495.0, 299.0),
         ] {
-            assert_eq!(at(x, y), ResizeEdges::BOTTOM_RIGHT);
+            let edges = at(x, y);
+            assert!(edges.left != edges.right && edges.top != edges.bottom);
         }
     }
 
