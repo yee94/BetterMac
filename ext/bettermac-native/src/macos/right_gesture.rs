@@ -156,7 +156,7 @@ impl RightGesture {
             return Outcome::Swipe(last);
         }
         let action = if dx.abs() > dy.abs() {
-            if dx < 0.0 { SpaceLeft } else { SpaceRight }
+            if dx < 0.0 { SpaceRight } else { SpaceLeft }
         } else if dy < 0.0 {
             MissionControl
         } else {
@@ -175,7 +175,7 @@ impl RightGesture {
 fn progress(start: CGPoint, point: CGPoint, axis: Axis) -> f64 {
     // Positive Dock motion reveals the previous Space or enters Mission Control.
     match axis {
-        Axis::Horizontal => ((start.x - point.x) / 360.0).clamp(-1.8, 1.8),
+        Axis::Horizontal => ((point.x - start.x) / 360.0).clamp(-1.8, 1.8),
         Axis::Vertical => ((start.y - point.y) / 440.0).clamp(-1.0, 1.0),
     }
 }
@@ -236,7 +236,7 @@ mod tests {
                 Outcome::Swipe(Swipe {
                     axis: Axis::Horizontal,
                     phase: Phase::End,
-                    progress: -x / 360.,
+                    progress: if x < 0.0 { -0.5 } else { 0.5 },
                     velocity: 0.,
                 })
             );
@@ -249,8 +249,8 @@ mod tests {
         for (x, y, action) in [
             (4., -30., MissionControl),
             (-7., 24., AppExpose),
-            (-26., 2., SpaceLeft),
-            (40., -20., SpaceRight),
+            (-26., 2., SpaceRight),
+            (40., -20., SpaceLeft),
         ] {
             let mut gesture = RightGesture::default();
             assert!(gesture.start(CGPoint::default(), CTRL));
@@ -291,7 +291,7 @@ mod tests {
         assert!(gesture.start(CGPoint::default(), CTRL));
         assert_eq!(
             gesture.update(CGPoint { x: -30., y: 1. }, CTRL, true),
-            Outcome::Trigger(MouseButtonAction::SpaceLeft)
+            Outcome::Trigger(MouseButtonAction::SpaceRight)
         );
     }
 }
