@@ -57,7 +57,8 @@ bun run package
 ## CI / CD
 
 - **CI**（`.github/workflows/ci.yml`）：push 到 `main`、Pull Request 或手动触发时，在 `macos-26` 上安装 Node.js、Rust 与固定版本 NSH（`v0.9.0`），依次执行 `check`、`test`、`package`，并将 `BetterMac.app` 压缩为 `BetterMac-macos-arm64.zip`（含 SHA-256）上传到 Actions Artifact，保留 14 天。
-- **Release**（`.github/workflows/release.yml`）：推送形如 `v1.0.0` 的 tag（需与 `nsh.json` 中的 `version` 一致），或在 Actions 页面手动指定 tag 触发；自动完成校验、测试、打包，并创建 GitHub Release，附带 `BetterMac-<version>-macos-arm64.zip` 与 `.sha256` 校验文件。
+- **Release**（`.github/workflows/release.yml`）：推送形如 `v1.0.0` 的 tag（需与 `nsh.json` 中的 `version` 一致），或在 Actions 页面手动指定 tag 触发；自动完成校验、测试、打包、Developer ID 签名、Apple 公证与 stapler 装订，并创建 GitHub Release，附带已公证的 `BetterMac-<version>-macos-arm64.zip` 与 `.sha256` 校验文件。
+  - 所需仓库 Secrets：`APPLE_TEAM_ID`、`APP_STORE_CONNECT_KEY_ID`、`APP_STORE_CONNECT_ISSUER_ID`、`APP_STORE_CONNECT_PRIVATE_KEY_BASE64`、`CSC_LINK`、`CSC_KEY_PASSWORD`。
 
 ## 权限说明
 
