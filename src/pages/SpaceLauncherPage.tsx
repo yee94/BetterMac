@@ -310,6 +310,15 @@ export function SpaceLauncherPage() {
     });
     if (isGroup && !existingId) {
       expandedGroupIds.update((list) => (list.includes(targetId) ? list : [...list, targetId]));
+    } else if (!isGroup && existingId) {
+      expandedGroupIds.update((list) => list.filter((x) => x !== existingId));
+      if (childEditorParentId() === existingId) {
+        childEditorParentId.set(null);
+        editingChildId.set(null);
+      }
+      if (hudPreviewGroupPath().includes(existingId)) {
+        hudPreviewGroupPath.set([]);
+      }
     }
     editingBindingId.set(null);
     editorOpen.set(false);

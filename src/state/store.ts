@@ -64,7 +64,7 @@ export interface MouseConfig {
 
 export type LeaderKeyKind = "space" | "capsLock" | "rightOption" | "rightCommand";
 export type AlreadyFrontAction = "hide" | "keepFocus";
-export type LauncherActionType = "app" | "url" | "folder" | "command";
+export type LauncherActionType = "app" | "url" | "folder" | "command" | "group";
 
 export interface LauncherBinding {
   id: string;
@@ -73,6 +73,7 @@ export interface LauncherBinding {
   actionType: LauncherActionType;
   target: string;
   enabled: boolean;
+  children?: LauncherBinding[];
 }
 
 export interface LauncherConfig {
@@ -100,6 +101,7 @@ export interface EngineConfig {
 
 export interface EngineStatus {
   accessibilityTrusted: boolean;
+  inputMonitoringGranted: boolean;
   tapRunning: boolean;
   masterEnabled: boolean;
   windowActive: boolean;
@@ -118,6 +120,8 @@ export interface EngineStatus {
 export interface LauncherHudState {
   visible: boolean;
   leaderHeld: boolean;
+  activeGroupPath: string[];
+  breadcrumb: string[];
   lastTriggeredKey: string | null;
   lastTriggeredLabel: string | null;
   triggerSeq: number;
@@ -129,6 +133,7 @@ export interface RunningAppInfo {
 }
 
 export type NavSection = "overview" | "window" | "mouse" | "launcher" | "general";
+export type ModuleRuntimeState = "active" | "needsAuth" | "off";
 
 const STORAGE_KEY = "bettermac.config.v1";
 
@@ -144,10 +149,44 @@ export const DEFAULT_LAUNCHER_BINDINGS: LauncherBinding[] = [
   {
     id: "bind-f",
     key: "F",
-    label: "访达",
-    actionType: "app",
-    target: "com.apple.finder",
+    label: "访达与目录",
+    actionType: "group",
+    target: "",
     enabled: true,
+    children: [
+      {
+        id: "bind-f-finder",
+        key: "F",
+        label: "访达",
+        actionType: "app",
+        target: "com.apple.finder",
+        enabled: true,
+      },
+      {
+        id: "bind-f-downloads",
+        key: "D",
+        label: "下载目录",
+        actionType: "folder",
+        target: "~/Downloads",
+        enabled: true,
+      },
+      {
+        id: "bind-f-apps",
+        key: "A",
+        label: "应用程序",
+        actionType: "folder",
+        target: "/Applications",
+        enabled: true,
+      },
+      {
+        id: "bind-f-desktop",
+        key: "K",
+        label: "桌面",
+        actionType: "folder",
+        target: "~/Desktop",
+        enabled: true,
+      },
+    ],
   },
   {
     id: "bind-t",
@@ -165,15 +204,24 @@ export const DEFAULT_LAUNCHER_BINDINGS: LauncherBinding[] = [
     target: "com.apple.Notes",
     enabled: true,
   },
-  {
-    id: "bind-d",
-    key: "D",
-    label: "下载目录",
-    actionType: "folder",
-    target: "~/Downloads",
-    enabled: true,
-  },
 ];
+
+function cloneBindings(list: LauncherBinding[]): LauncherBinding[] {
+  return list.map((b) => {
+    const cloned: LauncherBinding = {
+      id: b.id,
+      key: b.key,
+      label: b.label,
+      actionType: b.actionType,
+      target: b.actionType === "group" ? "" : (b.target ?? ""),
+      enabled: b.enabled ?? true,
+    };
+    if (b.actionType === "group" || (Array.isArray(b.children) && b.children.length > 0)) {
+      cloned.children = Array.isArray(b.children) ? cloneBindings(b.children) : [];
+    }
+    return cloned;
+  });
+}
 
 export const DEFAULT_CONFIG: EngineConfig = {
   masterEnabled: true,
@@ -224,13 +272,14 @@ export const DEFAULT_CONFIG: EngineConfig = {
     alreadyFrontAction: "hide",
     showHud: true,
     hudDelayMs: 220,
-    bindings: DEFAULT_LAUNCHER_BINDINGS.map((b) => ({ ...b })),
+    bindings: cloneBindings(DEFAULT_LAUNCHER_BINDINGS),
     excludedApps: [],
   },
 };
 
 export const INITIAL_STATUS: EngineStatus = {
   accessibilityTrusted: false,
+  inputMonitoringGranted: false,
   tapRunning: false,
   masterEnabled: true,
   windowActive: false,
@@ -249,6 +298,8 @@ export const INITIAL_STATUS: EngineStatus = {
 export const INITIAL_HUD_STATE: LauncherHudState = {
   visible: false,
   leaderHeld: false,
+  activeGroupPath: [],
+  breadcrumb: [],
   lastTriggeredKey: null,
   lastTriggeredLabel: null,
   triggerSeq: 0,
@@ -259,11 +310,67 @@ export const config = signal<EngineConfig>(structuredCloneConfig(DEFAULT_CONFIG)
 export const status = signal<EngineStatus>(INITIAL_STATUS);
 export const hudState = signal<LauncherHudState>(INITIAL_HUD_STATE);
 export const hudPreviewOpen = signal(false);
+export const hudPreviewGroupPath = signal<string[]>([]);
+export const targetIcons = signal<Record<string, string>>({});
 export const runningApps = signal<RunningAppInfo[]>([]);
 export const installedApps = signal<RunningAppInfo[]>([]);
 
 function structuredCloneConfig(src: EngineConfig): EngineConfig {
   return JSON.parse(JSON.stringify(src)) as EngineConfig;
+}
+
+function normalizeStatus(raw: Partial<EngineStatus> | null, fallback: EngineStatus): EngineStatus {
+  if (!raw || typeof raw !== "object") return fallback;
+  const accessibilityTrusted = Boolean(raw.accessibilityTrusted ?? fallback.accessibilityTrusted);
+  const inputMonitoringGranted = Boolean(
+    raw.inputMonitoringGranted ?? fallback.inputMonitoringGranted,
+  );
+  const tapRunning = Boolean(raw.tapRunning ?? fallback.tapRunning);
+  const masterEnabled = Boolean(raw.masterEnabled ?? fallback.masterEnabled);
+  const ready = masterEnabled && accessibilityTrusted && tapRunning;
+  return {
+    accessibilityTrusted,
+    inputMonitoringGranted,
+    tapRunning,
+    masterEnabled,
+    windowActive: ready && Boolean(raw.windowActive),
+    mouseActive: ready && Boolean(raw.mouseActive),
+    launcherActive: ready && Boolean(raw.launcherActive),
+    systemDragGestureEnabled: Boolean(
+      raw.systemDragGestureEnabled ?? fallback.systemDragGestureEnabled,
+    ),
+    pointerAccelOverridden: Boolean(raw.pointerAccelOverridden ?? fallback.pointerAccelOverridden),
+    windowActionsCount: Number(raw.windowActionsCount ?? fallback.windowActionsCount),
+    smoothScrollFrames: Number(raw.smoothScrollFrames ?? fallback.smoothScrollFrames),
+    debouncedClicks: Number(raw.debouncedClicks ?? fallback.debouncedClicks),
+    buttonRemapsCount: Number(raw.buttonRemapsCount ?? fallback.buttonRemapsCount),
+    launcherTriggersCount: Number(raw.launcherTriggersCount ?? fallback.launcherTriggersCount),
+    lastError: raw.lastError ?? null,
+  };
+}
+
+function normalizeHudState(
+  raw: Partial<LauncherHudState> | null,
+  fallback: LauncherHudState,
+): LauncherHudState {
+  if (!raw || typeof raw !== "object") return fallback;
+  return {
+    visible: Boolean(raw.visible ?? fallback.visible),
+    leaderHeld: Boolean(raw.leaderHeld ?? fallback.leaderHeld),
+    activeGroupPath: Array.isArray(raw.activeGroupPath) ? [...raw.activeGroupPath] : [],
+    breadcrumb: Array.isArray(raw.breadcrumb) ? [...raw.breadcrumb] : [],
+    lastTriggeredKey: raw.lastTriggeredKey ?? null,
+    lastTriggeredLabel: raw.lastTriggeredLabel ?? null,
+    triggerSeq: Number(raw.triggerSeq ?? fallback.triggerSeq),
+  };
+}
+
+function stringArrayEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
 
 function mergeConfig(raw: Partial<EngineConfig> | null): EngineConfig {
@@ -292,8 +399,8 @@ function mergeConfig(raw: Partial<EngineConfig> | null): EngineConfig {
       ...DEFAULT_CONFIG.launcher,
       ...(raw.launcher ?? {}),
       bindings: Array.isArray(raw.launcher?.bindings)
-        ? raw.launcher.bindings.map((b) => ({ ...b }))
-        : DEFAULT_LAUNCHER_BINDINGS.map((b) => ({ ...b })),
+        ? cloneBindings(raw.launcher.bindings)
+        : cloneBindings(DEFAULT_LAUNCHER_BINDINGS),
       excludedApps: Array.isArray(raw.launcher?.excludedApps)
         ? [...raw.launcher.excludedApps]
         : [],
@@ -309,11 +416,88 @@ function safeParseJson<T>(raw: string, fallback: T): T {
   }
 }
 
+export function iconCacheKey(binding: Pick<LauncherBinding, "actionType" | "target">): string {
+  return `${binding.actionType}:${binding.target.trim()}`;
+}
+
+export function getTargetIconUri(
+  binding: Pick<LauncherBinding, "actionType" | "target">,
+): string | null {
+  if (binding.actionType === "group") return null;
+  const key = iconCacheKey(binding);
+  return targetIcons()[key] ?? null;
+}
+
+export function refreshTargetIcons(bindings?: LauncherBinding[]): void {
+  const source = bindings ?? config().launcher.bindings;
+  const existing = targetIcons();
+  const pendingMap = new Map<string, { cacheKey: string; actionType: string; target: string }>();
+
+  const collect = (list: LauncherBinding[]): void => {
+    for (const item of list) {
+      if (item.actionType === "group") {
+        if (Array.isArray(item.children) && item.children.length > 0) {
+          collect(item.children);
+        }
+        continue;
+      }
+      const trimmedTarget = item.target.trim();
+      const cacheKey = `${item.actionType}:${trimmedTarget}`;
+      if (!existing[cacheKey] && !pendingMap.has(cacheKey)) {
+        pendingMap.set(cacheKey, {
+          cacheKey,
+          actionType: item.actionType,
+          target: trimmedTarget,
+        });
+      }
+    }
+  };
+
+  collect(source);
+  if (pendingMap.size === 0) return;
+
+  try {
+    if (typeof BetterMacEngine.getTargetIconsJson !== "function") return;
+    const raw = BetterMacEngine.getTargetIconsJson(JSON.stringify(Array.from(pendingMap.values())));
+    const resolved = safeParseJson<Record<string, string>>(raw, {});
+    const entries = Object.entries(resolved).filter(
+      ([, uri]) => typeof uri === "string" && uri.startsWith("data:image/"),
+    );
+    if (entries.length > 0) {
+      targetIcons.set({
+        ...targetIcons(),
+        ...Object.fromEntries(entries),
+      });
+    }
+  } catch (err) {
+    console.warn("BetterMac getTargetIconsJson failed:", err);
+  }
+}
+
+export function isEngineReady(): boolean {
+  const st = status();
+  return st.accessibilityTrusted && st.tapRunning;
+}
+
+export function getModuleRuntimeState(
+  module: "window" | "mouse" | "launcher",
+): ModuleRuntimeState {
+  const cfg = config();
+  if (!cfg.masterEnabled || !cfg[module].enabled) {
+    return "off";
+  }
+  const st = status();
+  if (st.accessibilityTrusted && st.tapRunning) {
+    return "active";
+  }
+  return "needsAuth";
+}
+
 export function pushConfigToNative(next: EngineConfig): void {
   const json = JSON.stringify(next);
   try {
     const statusJson = BetterMacEngine.applyConfigJson(json);
-    status.set(safeParseJson<EngineStatus>(statusJson, status()));
+    status.set(normalizeStatus(safeParseJson<Partial<EngineStatus> | null>(statusJson, null), status()));
   } catch (err) {
     console.warn("BetterMac applyConfig failed:", err);
   }
@@ -360,24 +544,67 @@ export function updateLauncherConfig(patch: Partial<LauncherConfig>): void {
     ...prev,
     launcher: { ...prev.launcher, ...patch },
   }));
+  if (patch.bindings) {
+    refreshTargetIcons(patch.bindings);
+  }
+}
+
+function sanitizeBinding(binding: LauncherBinding): LauncherBinding | null {
+  const normalizedKey = binding.key.trim().toUpperCase().slice(0, 1);
+  if (!normalizedKey) return null;
+  const trimmedTarget = binding.actionType === "group" ? "" : binding.target.trim();
+  const clean: LauncherBinding = {
+    id: binding.id,
+    key: normalizedKey,
+    label: binding.label.trim() || trimmedTarget || normalizedKey,
+    actionType: binding.actionType,
+    target: trimmedTarget,
+    enabled: binding.enabled,
+  };
+  if (binding.actionType === "group") {
+    clean.children = Array.isArray(binding.children) ? cloneBindings(binding.children) : [];
+  }
+  return clean;
+}
+
+function upsertInBindingList(list: LauncherBinding[], clean: LauncherBinding): LauncherBinding[] {
+  const idx = list.findIndex((b) => b.id === clean.id);
+  if (idx >= 0) {
+    return list.map((b, i) => (i === idx ? clean : b));
+  }
+  return [...list.filter((b) => b.key.toUpperCase() !== clean.key), clean];
+}
+
+function mapGroupChildrenRecursive(
+  list: LauncherBinding[],
+  parentId: string,
+  updater: (children: LauncherBinding[]) => LauncherBinding[],
+): LauncherBinding[] {
+  return list.map((item) => {
+    if (item.id === parentId) {
+      const currentChildren = Array.isArray(item.children) ? item.children : [];
+      return {
+        ...item,
+        actionType: "group",
+        target: "",
+        children: updater(currentChildren),
+      };
+    }
+    if (Array.isArray(item.children) && item.children.length > 0) {
+      return {
+        ...item,
+        children: mapGroupChildrenRecursive(item.children, parentId, updater),
+      };
+    }
+    return item;
+  });
 }
 
 export function upsertLauncherBinding(binding: LauncherBinding): void {
-  const normalizedKey = binding.key.trim().toUpperCase().slice(0, 1);
-  if (!normalizedKey) return;
-  const clean: LauncherBinding = {
-    ...binding,
-    key: normalizedKey,
-    label: binding.label.trim() || binding.target.trim() || normalizedKey,
-    target: binding.target.trim(),
-  };
+  const clean = sanitizeBinding(binding);
+  if (!clean) return;
   commitConfig((prev) => {
-    const list = prev.launcher.bindings;
-    const idx = list.findIndex((b) => b.id === clean.id);
-    const nextList =
-      idx >= 0
-        ? list.map((b, i) => (i === idx ? clean : b))
-        : [...list.filter((b) => b.key.toUpperCase() !== normalizedKey), clean];
+    const nextList = upsertInBindingList(prev.launcher.bindings, clean);
     return {
       ...prev,
       launcher: {
@@ -386,6 +613,7 @@ export function upsertLauncherBinding(binding: LauncherBinding): void {
       },
     };
   });
+  refreshTargetIcons();
 }
 
 export function toggleLauncherBinding(id: string, enabled: boolean): void {
@@ -406,9 +634,59 @@ export function removeLauncherBinding(id: string): void {
       bindings: prev.launcher.bindings.filter((b) => b.id !== id),
     },
   }));
+  if (hudPreviewGroupPath().includes(id)) {
+    hudPreviewGroupPath.set([]);
+  }
+}
+
+export function upsertLauncherChildBinding(parentId: string, child: LauncherBinding): void {
+  const clean = sanitizeBinding(child);
+  if (!clean) return;
+  commitConfig((prev) => ({
+    ...prev,
+    launcher: {
+      ...prev.launcher,
+      bindings: mapGroupChildrenRecursive(prev.launcher.bindings, parentId, (children) =>
+        upsertInBindingList(children, clean),
+      ),
+    },
+  }));
+  refreshTargetIcons();
+}
+
+export function toggleLauncherChildBinding(
+  parentId: string,
+  childId: string,
+  enabled: boolean,
+): void {
+  commitConfig((prev) => ({
+    ...prev,
+    launcher: {
+      ...prev.launcher,
+      bindings: mapGroupChildrenRecursive(prev.launcher.bindings, parentId, (children) =>
+        children.map((c) => (c.id === childId ? { ...c, enabled } : c)),
+      ),
+    },
+  }));
+}
+
+export function removeLauncherChildBinding(parentId: string, childId: string): void {
+  commitConfig((prev) => ({
+    ...prev,
+    launcher: {
+      ...prev.launcher,
+      bindings: mapGroupChildrenRecursive(prev.launcher.bindings, parentId, (children) =>
+        children.filter((c) => c.id !== childId),
+      ),
+    },
+  }));
+  if (hudPreviewGroupPath().includes(childId)) {
+    hudPreviewGroupPath.set(hudPreviewGroupPath().filter((id) => id !== childId));
+  }
 }
 
 export function testLauncherBinding(binding: LauncherBinding): void {
+  if (binding.actionType === "group") return;
   try {
     BetterMacEngine.triggerLauncherBindingJson(JSON.stringify(binding));
   } catch (err) {
@@ -461,13 +739,15 @@ export function toggleExcludedApp(scope: "window" | "mouse" | "launcher", bundle
 export function resetAllConfig(): void {
   const fresh = structuredCloneConfig(DEFAULT_CONFIG);
   config.set(fresh);
+  hudPreviewGroupPath.set([]);
   pushConfigToNative(fresh);
+  refreshTargetIcons(fresh.launcher.bindings);
 }
 
 export function refreshStatus(): void {
   try {
     const raw = BetterMacEngine.getStatusJson();
-    status.set(safeParseJson<EngineStatus>(raw, status()));
+    status.set(normalizeStatus(safeParseJson<Partial<EngineStatus> | null>(raw, null), status()));
   } catch (err) {
     console.warn("BetterMac getStatus failed:", err);
   }
@@ -476,12 +756,14 @@ export function refreshStatus(): void {
 export function pollHudState(): void {
   try {
     const raw = BetterMacEngine.getHudStateJson();
-    const next = safeParseJson<LauncherHudState>(raw, hudState());
     const cur = hudState();
+    const next = normalizeHudState(safeParseJson<Partial<LauncherHudState> | null>(raw, null), cur);
     if (
       next.visible !== cur.visible ||
       next.leaderHeld !== cur.leaderHeld ||
-      next.triggerSeq !== cur.triggerSeq
+      next.triggerSeq !== cur.triggerSeq ||
+      !stringArrayEqual(next.activeGroupPath, cur.activeGroupPath) ||
+      !stringArrayEqual(next.breadcrumb, cur.breadcrumb)
     ) {
       hudState.set(next);
     }
@@ -525,6 +807,27 @@ export function openAccessibilitySettings(): void {
   }
 }
 
+export function requestInputMonitoringPermission(): void {
+  try {
+    if (typeof BetterMacEngine.requestInputMonitoring === "function") {
+      BetterMacEngine.requestInputMonitoring();
+    }
+    refreshStatus();
+  } catch (err) {
+    console.warn("BetterMac requestInputMonitoring failed:", err);
+  }
+}
+
+export function openInputMonitoringSettings(): void {
+  try {
+    if (typeof BetterMacEngine.openInputMonitoringSettings === "function") {
+      BetterMacEngine.openInputMonitoringSettings();
+    }
+  } catch (err) {
+    console.warn("BetterMac openInputMonitoringSettings failed:", err);
+  }
+}
+
 export function disableSystemDragGesture(): void {
   try {
     BetterMacEngine.setSystemDragGesture(false);
@@ -539,6 +842,7 @@ let storeInitialized = false;
 export async function initializeStore(): Promise<void> {
   if (storeInitialized) {
     refreshStatus();
+    refreshTargetIcons();
     return;
   }
   storeInitialized = true;
@@ -555,6 +859,7 @@ export async function initializeStore(): Promise<void> {
     pushConfigToNative(config());
   }
   refreshRunningApps();
+  refreshTargetIcons();
 }
 
 export function modifiersEqual(a: ModifierMask, b: ModifierMask): boolean {
@@ -600,4 +905,5 @@ export const ACTION_TYPE_LABELS: Record<LauncherActionType, string> = {
   url: "网页",
   folder: "目录",
   command: "命令",
+  group: "分组",
 };

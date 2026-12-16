@@ -6,8 +6,13 @@ import {
   disableSystemDragGesture,
   formatLeaderKey,
   formatModifiers,
+  getModuleRuntimeState,
+  isEngineReady,
   openAccessibilitySettings,
+  openInputMonitoringSettings,
+  refreshStatus,
   requestAccessibilityPermission,
+  requestInputMonitoringPermission,
   status,
   updateLauncherConfig,
   updateMouseConfig,
@@ -19,17 +24,40 @@ import {
   springMotion,
   usePalette,
 } from "../theme/tokens";
-import { FeatureIllustration, type IllustrationName } from "../ui/FeatureIllustration";
+import {
+  FeatureIllustration,
+  type IllustrationName,
+  type IllustrationState,
+} from "../ui/FeatureIllustration";
 import { GlassButton } from "../ui/GlassButton";
-import { GlassCard } from "../ui/GlassCard";
+import { GlassCard, GlassDivider } from "../ui/GlassCard";
 import { GlassSwitch } from "../ui/GlassSwitch";
 import { Icon } from "../ui/Icon";
-import { BrandLogo } from "../ui/PageHeader";
+import { BrandLogo, type ModuleRuntimeState } from "../ui/PageHeader";
 
 export function OverviewPage() {
   const pal = () => usePalette();
   const cfg = () => config();
   const st = () => status();
+  const engineReady = () => isEngineReady();
+  const hasLauncherGroups = () =>
+    cfg().launcher.bindings.some((b) => b.enabled && b.actionType === "group");
+
+  const heroStatus = () => {
+    const p = pal();
+    if (!cfg().masterEnabled) {
+      return { bg: p.controlBg, dot: p.textMuted, fg: p.textSecondary, text: "已暂停" };
+    }
+    if (engineReady()) {
+      return { bg: p.successSoft, dot: p.success, fg: p.success, text: "引擎运行中" };
+    }
+    return {
+      bg: p.warningSoft,
+      dot: p.warning,
+      fg: p.warning,
+      text: st().accessibilityTrusted ? "事件钩子未就绪" : "待授权",
+    };
+  };
 
   const windowGestureSummary = () => {
     const w = cfg().window;
@@ -57,6 +85,13 @@ export function OverviewPage() {
     const keyLabel = l.leaderKey === "space" ? "Space" : formatLeaderKey(l.leaderKey);
     return `${keyLabel} + 字母 · ${count} 项直达`;
   };
+
+  const windowRuntime = () => getModuleRuntimeState("window");
+  const mouseRuntime = () => getModuleRuntimeState("mouse");
+  const launcherRuntime = () => getModuleRuntimeState("launcher");
+
+  const needsPermissionCard = () =>
+    !st().accessibilityTrusted || !st().inputMonitoringGranted || !st().tapRunning;
 
   return (
     <View style={{ gap: 18 }}>
@@ -98,10 +133,7 @@ export function OverviewPage() {
                     paddingHorizontal: 10,
                     paddingVertical: 3.5,
                     borderRadius: 999,
-                    backgroundColor:
-                      cfg().masterEnabled && st().accessibilityTrusted
-                        ? pal().successSoft
-                        : pal().warningSoft,
+                    backgroundColor: heroStatus().bg,
                     borderWidth: 0.5,
                     borderColor: pal().cardInnerDivider,
                   }}
@@ -111,27 +143,17 @@ export function OverviewPage() {
                       width: 6,
                       height: 6,
                       borderRadius: 999,
-                      backgroundColor:
-                        cfg().masterEnabled && st().accessibilityTrusted
-                          ? pal().success
-                          : pal().warning,
+                      backgroundColor: heroStatus().dot,
                     }}
                   />
                   <Text
                     style={{
                       fontSize: 11.5,
                       fontWeight: "600",
-                      color:
-                        cfg().masterEnabled && st().accessibilityTrusted
-                          ? pal().success
-                          : pal().warning,
+                      color: heroStatus().fg,
                     }}
                   >
-                    {cfg().masterEnabled
-                      ? st().accessibilityTrusted
-                        ? "引擎运行中"
-                        : "等待授权"
-                      : "已暂停"}
+                    {heroStatus().text}
                   </Text>
                 </View>
               </View>
@@ -157,23 +179,79 @@ export function OverviewPage() {
           </View>
         </View>
 
-        <FeatureIllustration name="hero-workspace" width={268} height={144} />
+        <FeatureIllustration
+          name="hero-workspace"
+          width={268}
+          height={144}
+          state={{
+            triggerMode: cfg().window.triggerMode,
+            smoothScroll: cfg().mouse.smoothScroll,
+            leaderKey: cfg().launcher.leaderKey,
+            hasGroups: hasLauncherGroups(),
+            ready: engineReady(),
+          }}
+        />
       </View>
 
-      {/* Accessibility permission banner */}
-      <If when={!st().accessibilityTrusted}>
+      {/* Permission truth banner (Accessibility + Input Monitoring + Tap status) */}
+      <If when={needsPermissionCard()}>
         <GlassCard
-          title="需要开启 macOS 辅助功能权限"
-          subtitle="监听全局修饰键、按住空格快捷启动以及平滑鼠标滚轮都需要一次辅助功能授权。授权完成后引擎自动激活。"
-          badge="待授权"
+          title={
+            !st().accessibilityTrusted
+              ? "完成系统授权后功能才会实际生效"
+              : !st().tapRunning
+                ? "全局事件钩子未就绪，功能暂未激活"
+                : "建议同时开启输入监控权限"
+          }
+          subtitle={
+            !st().accessibilityTrusted
+              ? "窗口操控、平滑滚轮与快捷启动均需 macOS 辅助功能与输入监控权限；未完成授权前，各模块将保持待授权状态。"
+              : !st().tapRunning
+                ? "已获得辅助功能信任，但底层 CGEventTap 尚未活跃。可刷新状态或在系统设置中重新勾选 BetterMac。"
+                : "辅助功能已授权，开启输入监控可确保全局按键与鼠标事件监听在所有场景下稳定触发。"
+          }
+          badge={!st().accessibilityTrusted || !st().tapRunning ? "待授权" : "建议授权"}
           badgeTone="warning"
           headerRight={
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <GlassButton label="请求授权" variant="primary" compact onPress={requestAccessibilityPermission} />
-              <GlassButton label="系统设置" compact onPress={openAccessibilitySettings} />
-            </View>
+            <GlassButton label="刷新状态" compact onPress={refreshStatus} />
           }
-        />
+        >
+          <View style={{ gap: 12 }}>
+            <PermissionRow
+              title="辅助功能权限（必需）"
+              detail={
+                st().accessibilityTrusted
+                  ? st().tapRunning
+                    ? "已授权，全局事件钩子运行正常。"
+                    : "已勾选信任，但事件钩子暂未启动，请尝试重新打开系统设置开关。"
+                  : "用于任意位置拖移缩放窗口、平滑外接鼠标滚轮与空格快捷启动。"
+              }
+              granted={st().accessibilityTrusted && st().tapRunning}
+              statusText={
+                st().accessibilityTrusted
+                  ? st().tapRunning
+                    ? "已授权"
+                    : "钩子未就绪"
+                  : "待授权"
+              }
+              onRequest={requestAccessibilityPermission}
+              onOpenSettings={openAccessibilitySettings}
+            />
+            <GlassDivider />
+            <PermissionRow
+              title="输入监控权限"
+              detail={
+                st().inputMonitoringGranted
+                  ? "已授权，全局键盘与外接鼠标输入监听已就绪。"
+                  : "用于稳定监听全局先导键与鼠标侧键输入，防止部分应用下事件丢失。"
+              }
+              granted={st().inputMonitoringGranted}
+              statusText={st().inputMonitoringGranted ? "已授权" : "待授权"}
+              onRequest={requestInputMonitoringPermission}
+              onOpenSettings={openInputMonitoringSettings}
+            />
+          </View>
+        </GlassCard>
       </If>
 
       {/* System drag gesture conflict notice */}
@@ -194,14 +272,21 @@ export function OverviewPage() {
         />
       </If>
 
-      {/* Three Clean Liquid Glass Capability Cards with Elegant Theme-Adaptive SVGs */}
+      {/* Three Clean Liquid Glass Capability Cards with Reactive Flat SVGs */}
       <View style={{ flexDirection: "row", gap: 16 }}>
         <CapabilityTile
           title="窗口操控"
           summary={windowGestureSummary()}
           illustration="card-window"
+          illustrationState={{
+            triggerMode: cfg().window.triggerMode,
+            moveModifiers: cfg().window.moveModifiers,
+            resizeMode: cfg().window.resizeMode,
+            ready: windowRuntime() === "active",
+          }}
           enabled={cfg().window.enabled}
           disabled={!cfg().masterEnabled}
+          runtimeState={windowRuntime()}
           switchLabel="启用窗口操控"
           actionLabel="配置修饰键与象限"
           onToggle={(v) => updateWindowConfig({ enabled: v })}
@@ -211,8 +296,15 @@ export function OverviewPage() {
           title="鼠标增强"
           summary={mouseSummary()}
           illustration="card-mouse"
+          illustrationState={{
+            reverseVertical: cfg().mouse.reverseVertical,
+            smoothScroll: cfg().mouse.smoothScroll,
+            smoothPreset: cfg().mouse.smoothPreset,
+            ready: mouseRuntime() === "active",
+          }}
           enabled={cfg().mouse.enabled}
           disabled={!cfg().masterEnabled}
+          runtimeState={mouseRuntime()}
           switchLabel="启用鼠标增强"
           actionLabel="配置滚轮与侧键"
           onToggle={(v) => updateMouseConfig({ enabled: v })}
@@ -222,8 +314,14 @@ export function OverviewPage() {
           title="快捷启动"
           summary={launcherSummary()}
           illustration="card-launcher"
+          illustrationState={{
+            leaderKey: cfg().launcher.leaderKey,
+            hasGroups: hasLauncherGroups(),
+            ready: launcherRuntime() === "active",
+          }}
           enabled={cfg().launcher.enabled}
           disabled={!cfg().masterEnabled}
+          runtimeState={launcherRuntime()}
           switchLabel="启用快捷启动"
           actionLabel="配置空格直达与防误触"
           onToggle={(v) => updateLauncherConfig({ enabled: v })}
@@ -250,9 +348,15 @@ export function OverviewPage() {
         />
         <MetricSep />
         <MetricCell
+          label="输入监控"
+          value={st().inputMonitoringGranted ? "已授权" : "未授权"}
+          tone={st().inputMonitoringGranted ? "success" : "warning"}
+        />
+        <MetricSep />
+        <MetricCell
           label="事件钩子"
-          value={st().tapRunning ? "活跃" : "休眠"}
-          tone={st().tapRunning ? "success" : "neutral"}
+          value={st().tapRunning ? "活跃" : "未就绪"}
+          tone={st().tapRunning ? "success" : "warning"}
         />
         <MetricSep />
         <MetricCell label="窗口操作" value={`${st().windowActionsCount}`} tone="neutral" />
@@ -260,9 +364,69 @@ export function OverviewPage() {
         <MetricCell label="平滑帧数" value={`${st().smoothScrollFrames}`} tone="neutral" />
         <MetricSep />
         <MetricCell label="快捷直达" value={`${st().launcherTriggersCount}`} tone="neutral" />
-        <MetricSep />
-        <MetricCell label="拦截抖动" value={`${st().debouncedClicks}`} tone="neutral" />
       </View>
+    </View>
+  );
+}
+
+function PermissionRow(props: {
+  title: string;
+  detail: string;
+  granted: boolean;
+  statusText: string;
+  onRequest: () => void;
+  onOpenSettings: () => void;
+}) {
+  const pal = () => usePalette();
+
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 14 }}>
+      <View style={{ flex: 1, gap: 3 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={{ fontSize: 13, fontWeight: "600", color: pal().textPrimary }}>
+            {props.title}
+          </Text>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 5,
+              paddingHorizontal: 8,
+              paddingVertical: 2,
+              borderRadius: 999,
+              backgroundColor: props.granted ? pal().successSoft : pal().warningSoft,
+            }}
+          >
+            <View
+              style={{
+                width: 5,
+                height: 5,
+                borderRadius: 999,
+                backgroundColor: props.granted ? pal().success : pal().warning,
+              }}
+            />
+            <Text
+              style={{
+                fontSize: 10.5,
+                fontWeight: "600",
+                color: props.granted ? pal().success : pal().warning,
+              }}
+            >
+              {props.statusText}
+            </Text>
+          </View>
+        </View>
+        <Text style={{ fontSize: 12, lineHeight: 17, color: pal().textSecondary }}>
+          {props.detail}
+        </Text>
+      </View>
+
+      <If when={!props.granted}>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <GlassButton label="请求授权" variant="primary" compact onPress={props.onRequest} />
+          <GlassButton label="系统设置" compact onPress={props.onOpenSettings} />
+        </View>
+      </If>
     </View>
   );
 }
@@ -271,14 +435,33 @@ function CapabilityTile(props: {
   title: string;
   summary: string;
   illustration: IllustrationName;
+  illustrationState: IllustrationState;
   enabled: boolean;
   disabled: boolean;
+  runtimeState: ModuleRuntimeState;
   switchLabel: string;
   actionLabel: string;
   onToggle: (v: boolean) => void;
   onOpen: () => void;
 }) {
   const pal = () => usePalette();
+
+  const badge = () => {
+    const p = pal();
+    if (props.runtimeState === "active") {
+      return { dot: p.success, fg: p.success, bg: p.successSoft, text: "已生效" };
+    }
+    if (props.runtimeState === "needsAuth") {
+      return { dot: p.warning, fg: p.warning, bg: p.warningSoft, text: "待授权" };
+    }
+    return { dot: p.textMuted, fg: p.textMuted, bg: p.controlBg, text: "已暂停" };
+  };
+
+  const stageOpacity = () => {
+    if (props.runtimeState === "active") return 1;
+    if (props.runtimeState === "needsAuth") return 0.62;
+    return 0.42;
+  };
 
   return (
     <View
@@ -298,19 +481,49 @@ function CapabilityTile(props: {
           paddingBottom: 8,
           borderBottomWidth: 0.5,
           borderBottomColor: pal().cardInnerDivider,
-          opacity: props.enabled && !props.disabled ? 1 : 0.45,
+          opacity: stageOpacity(),
           ...springMotion("opacity"),
         }}
       >
-        <FeatureIllustration name={props.illustration} height={102} />
+        <FeatureIllustration
+          name={props.illustration}
+          height={102}
+          state={props.illustrationState}
+        />
       </View>
 
       {/* Clean Liquid Glass body */}
-      <View style={{ padding: 16, gap: 12 }}>
+      <View style={{ padding: 16, gap: 11 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <Text style={{ fontSize: 15.5, fontWeight: "600", letterSpacing: -0.2, color: pal().textPrimary }}>
-            {props.title}
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}>
+            <Text style={{ fontSize: 15.5, fontWeight: "600", letterSpacing: -0.2, color: pal().textPrimary }}>
+              {props.title}
+            </Text>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4.5,
+                paddingHorizontal: 7,
+                paddingVertical: 2,
+                borderRadius: 999,
+                backgroundColor: badge().bg,
+              }}
+            >
+              <View
+                style={{
+                  width: 5,
+                  height: 5,
+                  borderRadius: 999,
+                  backgroundColor: badge().dot,
+                  opacity: props.runtimeState === "off" ? 0.5 : 1,
+                }}
+              />
+              <Text style={{ fontSize: 10, fontWeight: "600", color: badge().fg }}>
+                {badge().text}
+              </Text>
+            </View>
+          </View>
           <GlassSwitch
             checked={props.enabled}
             disabled={props.disabled}

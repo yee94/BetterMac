@@ -1,15 +1,21 @@
 import { Text, View } from "nsh";
 import {
   config,
+  getModuleRuntimeState,
+  isEngineReady,
   modifiersEqual,
+  openAccessibilitySettings,
+  requestAccessibilityPermission,
   type ResizeAnchorMode,
   type ResizeMouseButton,
+  status,
   updateWindowConfig,
   type WindowTriggerMode,
 } from "../state/store";
 import { animateSectionLayout, usePalette } from "../theme/tokens";
 import { AppExclusionPanel } from "../ui/AppExclusionPanel";
 import { FeatureIllustration } from "../ui/FeatureIllustration";
+import { GlassButton } from "../ui/GlassButton";
 import { GlassCard, GlassDivider } from "../ui/GlassCard";
 import { GlassSegment } from "../ui/GlassSegment";
 import { GlassSwitch } from "../ui/GlassSwitch";
@@ -35,6 +41,8 @@ const RESIZE_BUTTON_OPTIONS = [
 export function WindowControlPage() {
   const pal = () => usePalette();
   const w = () => config().window;
+  const st = () => status();
+  const runtimeState = () => getModuleRuntimeState("window");
   const moduleDisabled = () => !config().masterEnabled || !w().enabled;
 
   return (
@@ -47,6 +55,8 @@ export function WindowControlPage() {
           checked: w().enabled,
           disabled: !config().masterEnabled,
           label: "启用窗口操控模块",
+          runtimeState: runtimeState(),
+          onRequestAuth: requestAccessibilityPermission,
           onChange: (v) => {
             animateSectionLayout();
             updateWindowConfig({ enabled: v });
@@ -54,10 +64,48 @@ export function WindowControlPage() {
         }}
       />
 
+      {/* Permission truth notice when enabled but engine is not yet authorized/active */}
+      <If when={runtimeState() === "needsAuth"}>
+        <GlassCard
+          title={
+            st().accessibilityTrusted
+              ? "全局事件钩子未就绪，窗口操控暂未生效"
+              : "窗口操控待授权，当前尚未生效"
+          }
+          subtitle={
+            st().accessibilityTrusted
+              ? "已保存你的偏好配置，但全局事件钩子尚未启动。请前往系统设置重新确认辅助功能授权。"
+              : "已保存你的偏好配置，但任意位置拖移与缩放依赖 macOS 辅助功能权限，完成授权后将立即生效。"
+          }
+          badge="待授权"
+          badgeTone="warning"
+          headerRight={
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <GlassButton
+                label="请求授权"
+                variant="primary"
+                compact
+                onPress={requestAccessibilityPermission}
+              />
+              <GlassButton label="系统设置" compact onPress={openAccessibilitySettings} />
+            </View>
+          }
+        />
+      </If>
+
       {/* Trigger mode & move modifiers */}
       <GlassCard title="触发方式与任意位置拖移" subtitle="支持经典按住鼠标拖动，也支持免点击直接移动指针。">
         <View style={{ gap: 16 }}>
-          <FeatureIllustration name="window-drag" height={112} />
+          <FeatureIllustration
+            name="window-drag"
+            height={112}
+            state={{
+              triggerMode: w().triggerMode,
+              moveEnabled: w().moveEnabled,
+              moveModifiers: w().moveModifiers,
+              ready: isEngineReady(),
+            }}
+          />
 
           <GlassSegment
             value={w().triggerMode}
@@ -101,7 +149,18 @@ export function WindowControlPage() {
       {/* Quadrant resizing card with 3x3 visual diagram */}
       <GlassCard title="智能象限缩放" subtitle="自动判断点击所在象限，从最近的边或角落平滑拉伸窗口。">
         <View style={{ gap: 16 }}>
-          <FeatureIllustration name="window-quadrants" height={112} />
+          <FeatureIllustration
+            name="window-quadrants"
+            height={112}
+            state={{
+              triggerMode: w().triggerMode,
+              resizeEnabled: w().resizeEnabled,
+              resizeModifiers: w().resizeModifiers,
+              resizeMouseButton: w().resizeMouseButton,
+              resizeMode: w().resizeMode,
+              ready: isEngineReady(),
+            }}
+          />
 
           <SettingRow
             title="缩放窗口"
@@ -164,7 +223,17 @@ export function WindowControlPage() {
       {/* Behavior & polish */}
       <GlassCard title="交互体验与保护">
         <View style={{ gap: 14 }}>
-          <FeatureIllustration name="window-polish" height={96} />
+          <FeatureIllustration
+            name="window-polish"
+            height={96}
+            state={{
+              focusOnAction: w().focusOnAction,
+              ignoreFullscreen: w().ignoreFullscreen,
+              disableEnhancedUi: w().disableEnhancedUi,
+              escToCancel: w().escToCancel,
+              ready: isEngineReady(),
+            }}
+          />
 
           <SettingRow
             title="操作时自动置顶窗口"

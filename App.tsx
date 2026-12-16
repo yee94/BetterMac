@@ -11,9 +11,12 @@ import { WindowControlPage } from "./src/pages/WindowControlPage";
 import {
   activeSection,
   config,
+  getModuleRuntimeState,
   hudPreviewOpen,
   hudState,
   initializeStore,
+  isEngineReady,
+  type ModuleRuntimeState,
   type NavSection,
   pollHudState,
   refreshStatus,
@@ -68,10 +71,16 @@ function PageScroll(props: { children: JSX.Element }) {
 function SidebarNavItem(props: {
   item: NavItem;
   selected: boolean;
-  moduleOn?: boolean;
+  runtimeState?: ModuleRuntimeState;
   onPress: () => void;
 }) {
   const pal = () => usePalette();
+  const dotColor = () => {
+    const p = pal();
+    if (props.runtimeState === "active") return p.success;
+    if (props.runtimeState === "needsAuth") return p.warning;
+    return p.textMuted;
+  };
 
   return (
     <Button
@@ -119,14 +128,14 @@ function SidebarNavItem(props: {
         </Text>
       </View>
 
-      <If when={props.moduleOn !== undefined}>
+      <If when={props.runtimeState !== undefined}>
         <View
           style={{
             width: 6,
             height: 6,
             borderRadius: 999,
-            backgroundColor: props.moduleOn ? pal().success : pal().textMuted,
-            opacity: props.moduleOn ? 0.95 : 0.3,
+            backgroundColor: dotColor(),
+            opacity: props.runtimeState === "off" ? 0.3 : 0.95,
           }}
         />
       </If>
@@ -146,7 +155,10 @@ function MainApp() {
   const pollId = setInterval(refreshStatus, 2000);
   // Zero-syscall atomic poll for instant floating HUD show/hide while holding Space/leader.
   const hudPollId = setInterval(() => {
-    if (config().masterEnabled && config().launcher.enabled && config().launcher.showHud) {
+    if (
+      (config().masterEnabled && config().launcher.enabled && config().launcher.showHud) ||
+      hudState().visible
+    ) {
       pollHudState();
     }
   }, 55);
@@ -194,13 +206,12 @@ function MainApp() {
   effect(() => {
     if (!isAvailable) return;
     const cfg = config();
-    const st = status();
     const visible = windowVisible();
 
     Tray.set({
       icon: trayIcon,
       tooltip: cfg.masterEnabled
-        ? st.accessibilityTrusted
+        ? isEngineReady()
           ? "BetterMac — 运行中"
           : "BetterMac — 待授权"
         : "BetterMac — 已暂停",
@@ -290,17 +301,23 @@ function MainApp() {
   });
 
   const activeModuleCount = () => {
-    const c = config();
-    if (!c.masterEnabled) return 0;
-    return [c.window.enabled, c.mouse.enabled, c.launcher.enabled].filter(Boolean).length;
+    return (["window", "mouse", "launcher"] as const).filter(
+      (id) => getModuleRuntimeState(id) === "active",
+    ).length;
   };
 
-  const moduleEnabledFor = (id: NavSection): boolean | undefined => {
-    const c = config();
-    if (id === "window") return c.masterEnabled && c.window.enabled;
-    if (id === "mouse") return c.masterEnabled && c.mouse.enabled;
-    if (id === "launcher") return c.masterEnabled && c.launcher.enabled;
+  const moduleRuntimeFor = (id: NavSection): ModuleRuntimeState | undefined => {
+    if (id === "window" || id === "mouse" || id === "launcher") {
+      return getModuleRuntimeState(id);
+    }
     return undefined;
+  };
+
+  const masterSubtitle = () => {
+    if (!config().masterEnabled) return "已暂停";
+    if (!status().accessibilityTrusted) return "待授权 · 未生效";
+    if (!status().tapRunning) return "钩子未激活";
+    return `运行中 · ${activeModuleCount()}/3`;
   };
 
   return (
@@ -395,7 +412,7 @@ function MainApp() {
                 <SidebarNavItem
                   item={item()}
                   selected={activeSection() === item().id}
-                  moduleOn={moduleEnabledFor(item().id)}
+                  runtimeState={moduleRuntimeFor(item().id)}
                   onPress={() => activeSection.set(item().id)}
                 />
               )}
@@ -456,7 +473,7 @@ function MainApp() {
                   height: 7,
                   borderRadius: 999,
                   backgroundColor:
-                    config().masterEnabled && status().accessibilityTrusted
+                    config().masterEnabled && isEngineReady()
                       ? pal().success
                       : config().masterEnabled
                         ? pal().warning
@@ -469,11 +486,7 @@ function MainApp() {
                   总开关
                 </Text>
                 <Text style={{ fontSize: 10.5, color: pal().textMuted }}>
-                  {config().masterEnabled
-                    ? status().accessibilityTrusted
-                      ? `运行中 · ${activeModuleCount()}/3`
-                      : "等待授权"
-                    : "已暂停"}
+                  {masterSubtitle()}
                 </Text>
               </View>
             </View>
@@ -552,7 +565,7 @@ function Root() {
         focusable={false}
         resizable={false}
         defaultPosition="center"
-        defaultSize={{ width: 660, height: 180 }}
+        defaultSize={{ width: 460, height: 540 }}
       >
         <LauncherHud />
       </Window>

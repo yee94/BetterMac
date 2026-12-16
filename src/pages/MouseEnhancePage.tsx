@@ -1,14 +1,20 @@
-import { Text, View } from "nsh";
+import { View } from "nsh";
 import {
   applySmoothPreset,
   BUTTON_ACTION_OPTIONS,
   config,
+  getModuleRuntimeState,
+  isEngineReady,
+  openAccessibilitySettings,
+  requestAccessibilityPermission,
   type SmoothPreset,
+  status,
   updateMouseConfig,
 } from "../state/store";
-import { animateSectionLayout, usePalette } from "../theme/tokens";
+import { animateSectionLayout } from "../theme/tokens";
 import { AppExclusionPanel } from "../ui/AppExclusionPanel";
 import { FeatureIllustration } from "../ui/FeatureIllustration";
+import { GlassButton } from "../ui/GlassButton";
 import { GlassCard, GlassDivider } from "../ui/GlassCard";
 import { GlassSegment } from "../ui/GlassSegment";
 import { GlassSelect } from "../ui/GlassSelect";
@@ -25,8 +31,9 @@ const SMOOTH_PRESET_OPTIONS = [
 ];
 
 export function MouseEnhancePage() {
-  const pal = () => usePalette();
   const m = () => config().mouse;
+  const st = () => status();
+  const runtimeState = () => getModuleRuntimeState("mouse");
   const moduleDisabled = () => !config().masterEnabled || !m().enabled;
 
   return (
@@ -39,6 +46,8 @@ export function MouseEnhancePage() {
           checked: m().enabled,
           disabled: !config().masterEnabled,
           label: "启用鼠标增强模块",
+          runtimeState: runtimeState(),
+          onRequestAuth: requestAccessibilityPermission,
           onChange: (v) => {
             animateSectionLayout();
             updateMouseConfig({ enabled: v });
@@ -46,10 +55,53 @@ export function MouseEnhancePage() {
         }}
       />
 
+      {/* Permission truth notice when enabled but engine is not yet authorized/active */}
+      <If when={runtimeState() === "needsAuth"}>
+        <GlassCard
+          title={
+            st().accessibilityTrusted
+              ? "全局事件钩子未就绪，鼠标增强暂未生效"
+              : "鼠标增强待授权，当前尚未生效"
+          }
+          subtitle={
+            st().accessibilityTrusted
+              ? "已保存滚轮、指针与侧键设置，但全局事件钩子尚未活跃，请前往系统设置重新确认辅助功能授权。"
+              : "已保存滚轮、指针与侧键设置，但拦截外接鼠标滚轮与侧键依赖 macOS 辅助功能权限，授权完成后将立即生效。"
+          }
+          badge="待授权"
+          badgeTone="warning"
+          headerRight={
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <GlassButton
+                label="请求授权"
+                variant="primary"
+                compact
+                onPress={requestAccessibilityPermission}
+              />
+              <GlassButton label="系统设置" compact onPress={openAccessibilitySettings} />
+            </View>
+          }
+        />
+      </If>
+
       {/* Scrolling card with 120Hz interpolation guide */}
       <GlassCard title="滚轮方向与平滑滚动" subtitle="自动识别离散滚轮，触控板与妙控鼠标保持系统原生。">
         <View style={{ gap: 14 }}>
-          <FeatureIllustration name="mouse-scroll" height={114} />
+          <FeatureIllustration
+            name="mouse-scroll"
+            height={114}
+            state={{
+              reverseVertical: m().reverseVertical,
+              reverseHorizontal: m().reverseHorizontal,
+              smoothScroll: m().smoothScroll,
+              smoothPreset: m().smoothPreset,
+              scrollSpeed: m().scrollSpeed,
+              scrollDurationMs: m().scrollDurationMs,
+              shiftHorizontalScroll: m().shiftHorizontalScroll,
+              optionPreciseScroll: m().optionPreciseScroll,
+              ready: isEngineReady(),
+            }}
+          />
 
           <SettingRow
             title="垂直滚轮独立反向"
@@ -180,7 +232,17 @@ export function MouseEnhancePage() {
       {/* Pointer & micro-switch with curve + debounce illustration */}
       <GlassCard title="指针曲线与微动保护">
         <View style={{ gap: 14 }}>
-          <FeatureIllustration name="mouse-pointer" height={104} />
+          <FeatureIllustration
+            name="mouse-pointer"
+            height={104}
+            state={{
+              disablePointerAcceleration: m().disablePointerAcceleration,
+              pointerSpeed: m().pointerSpeed,
+              debounceEnabled: m().debounceEnabled,
+              debounceMs: m().debounceMs,
+              ready: isEngineReady(),
+            }}
+          />
 
           <SettingRow
             title="禁用鼠标指针加速度"
@@ -246,7 +308,16 @@ export function MouseEnhancePage() {
       {/* Button mapping with side-button diagram */}
       <GlassCard title="鼠标按键映射" subtitle="为侧键与中键绑定常用系统与导航动作。">
         <View style={{ gap: 14 }}>
-          <FeatureIllustration name="mouse-buttons" height={102} />
+          <FeatureIllustration
+            name="mouse-buttons"
+            height={102}
+            state={{
+              button4Action: m().button4Action,
+              button5Action: m().button5Action,
+              middleButtonAction: m().middleButtonAction,
+              ready: isEngineReady(),
+            }}
+          />
 
           <SettingRow
             title="侧键 4（后退键）"
