@@ -1,0 +1,490 @@
+use serde::{Deserialize, Serialize};
+
+/// Keyboard modifier combination used to trigger window operations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModifierMask {
+    pub ctrl: bool,
+    pub cmd: bool,
+    pub opt: bool,
+    pub shift: bool,
+}
+
+impl ModifierMask {
+    pub const fn new(ctrl: bool, cmd: bool, opt: bool, shift: bool) -> Self {
+        Self {
+            ctrl,
+            cmd,
+            opt,
+            shift,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.ctrl && !self.cmd && !self.opt && !self.shift
+    }
+
+    /// Returns true when the pressed CGEventFlags exactly match this modifier mask
+    /// (ignoring non-modifier flags like Caps Lock or numeric pad).
+    pub fn matches_cg_flags(&self, flags: u64) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        const SHIFT: u64 = 1 << 17;
+        const CTRL: u64 = 1 << 18;
+        const OPT: u64 = 1 << 19;
+        const CMD: u64 = 1 << 20;
+
+        let ctrl_down = (flags & CTRL) != 0;
+        let cmd_down = (flags & CMD) != 0;
+        let opt_down = (flags & OPT) != 0;
+        let shift_down = (flags & SHIFT) != 0;
+
+        ctrl_down == self.ctrl
+            && cmd_down == self.cmd
+            && opt_down == self.opt
+            && shift_down == self.shift
+    }
+}
+
+/// How window move/resize gestures are activated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowTriggerMode {
+    /// Hold modifiers + left-drag to move, right/middle-drag to resize.
+    Drag,
+    /// Hold modifiers and move pointer directly (no mouse click required).
+    Hover,
+}
+
+/// How resize anchor edge/corner is chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResizeAnchorMode {
+    /// Resize from whichever edge/corner is closest to where the gesture starts.
+    Quadrants,
+    /// Classic bottom-right corner resizing from anywhere in the window.
+    BottomRight,
+}
+
+/// Which mouse button triggers resize in Drag mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResizeMouseButton {
+    Right,
+    Middle,
+}
+
+/// Configuration for the native window move & resize engine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowConfig {
+    pub enabled: bool,
+    pub move_enabled: bool,
+    pub resize_enabled: bool,
+    pub trigger_mode: WindowTriggerMode,
+    pub move_modifiers: ModifierMask,
+    pub resize_modifiers: ModifierMask,
+    pub resize_mouse_button: ResizeMouseButton,
+    pub resize_mode: ResizeAnchorMode,
+    pub focus_on_action: bool,
+    pub ignore_fullscreen: bool,
+    pub disable_enhanced_ui: bool,
+    pub esc_to_cancel: bool,
+    pub excluded_apps: Vec<String>,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            move_enabled: true,
+            resize_enabled: true,
+            trigger_mode: WindowTriggerMode::Drag,
+            move_modifiers: ModifierMask::new(true, true, false, false),
+            resize_modifiers: ModifierMask::new(true, true, false, false),
+            resize_mouse_button: ResizeMouseButton::Right,
+            resize_mode: ResizeAnchorMode::Quadrants,
+            focus_on_action: true,
+            ignore_fullscreen: true,
+            disable_enhanced_ui: true,
+            esc_to_cancel: true,
+            excluded_apps: Vec::new(),
+        }
+    }
+}
+
+/// Preset curves for physics-based smooth wheel scrolling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SmoothPreset {
+    Crisp,
+    Balanced,
+    Silky,
+    Custom,
+}
+
+/// Action assigned to auxiliary mouse buttons (Button 4 / Button 5 / Middle).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MouseButtonAction {
+    Default,
+    Back,
+    Forward,
+    MissionControl,
+    SpaceLeft,
+    SpaceRight,
+    ShowDesktop,
+    AppExpose,
+    Disabled,
+}
+
+/// Configuration for the native mouse enhancement engine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MouseConfig {
+    pub enabled: bool,
+    pub reverse_vertical: bool,
+    pub reverse_horizontal: bool,
+    pub smooth_scroll: bool,
+    pub smooth_preset: SmoothPreset,
+    pub scroll_speed: f64,
+    pub scroll_duration_ms: f64,
+    pub scroll_acceleration: f64,
+    pub shift_horizontal_scroll: bool,
+    pub option_precise_scroll: bool,
+    pub disable_pointer_acceleration: bool,
+    pub pointer_speed: f64,
+    pub button4_action: MouseButtonAction,
+    pub button5_action: MouseButtonAction,
+    pub middle_button_action: MouseButtonAction,
+    pub debounce_enabled: bool,
+    pub debounce_ms: u32,
+    pub excluded_apps: Vec<String>,
+}
+
+impl Default for MouseConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            reverse_vertical: true,
+            reverse_horizontal: false,
+            smooth_scroll: true,
+            smooth_preset: SmoothPreset::Balanced,
+            scroll_speed: 1.35,
+            scroll_duration_ms: 250.0,
+            scroll_acceleration: 1.45,
+            shift_horizontal_scroll: true,
+            option_precise_scroll: true,
+            disable_pointer_acceleration: false,
+            pointer_speed: 1.0,
+            button4_action: MouseButtonAction::Back,
+            button5_action: MouseButtonAction::Forward,
+            middle_button_action: MouseButtonAction::Default,
+            debounce_enabled: false,
+            debounce_ms: 40,
+            excluded_apps: Vec::new(),
+        }
+    }
+}
+
+/// Leader key that activates BetterMac's hold-to-launch layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LeaderKeyKind {
+    /// Dual-role Spacebar: quick tap types a normal space, hold + letter launches instantly.
+    Space,
+    /// Caps Lock key as hold-to-launch trigger.
+    CapsLock,
+    /// Right Option key as hold-to-launch trigger.
+    RightOption,
+    /// Right Command key as hold-to-launch trigger.
+    RightCommand,
+}
+
+impl LeaderKeyKind {
+    /// macOS virtual key code for this leader key.
+    pub const fn key_code(self) -> u16 {
+        match self {
+            Self::Space => 49,
+            Self::CapsLock => 57,
+            Self::RightOption => 61,
+            Self::RightCommand => 54,
+        }
+    }
+
+    /// True when this leader is reported via `CGEventFlagsChanged` instead of `KeyDown`/`KeyUp`.
+    pub const fn is_modifier_key(self) -> bool {
+        matches!(self, Self::CapsLock | Self::RightOption | Self::RightCommand)
+    }
+}
+
+/// Behavior when launching an app that is already the frontmost active application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AlreadyFrontAction {
+    /// Hide the app to jump straight back to the previous app.
+    Hide,
+    /// Keep the app focused without hiding.
+    KeepFocus,
+}
+
+/// Kind of target triggered by a quick-launcher binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LauncherActionType {
+    App,
+    Url,
+    Folder,
+    Command,
+    Group,
+}
+
+/// A single `Leader + Key` shortcut rule (or nested multi-key group).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LauncherBinding {
+    pub id: String,
+    pub key: String,
+    pub label: String,
+    pub action_type: LauncherActionType,
+    pub target: String,
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<LauncherBinding>,
+}
+
+/// Configuration for the Tap-Hold Leader-Key quick-launch engine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LauncherConfig {
+    pub enabled: bool,
+    pub leader_key: LeaderKeyKind,
+    pub keep_tap_behavior: bool,
+    /// Minimum hold duration (ms) to commit a simultaneous chord or enter armed hold.
+    pub hold_delay_ms: u32,
+    /// Rollover protection window (ms): keys pressed within this window resolve by release order
+    /// (releasing Space first emits Space + key; releasing letter first launches or enters group).
+    pub rollover_grace_ms: u32,
+    /// Active typing cooldown (ms): if a normal key was typed recently,
+    /// rapid Space + letter sequences immediately pass through as typing.
+    pub typing_cooldown_ms: u32,
+    pub repeat_space_with_shift: bool,
+    pub allow_space_mouse_pan: bool,
+    pub already_front_action: AlreadyFrontAction,
+    pub show_hud: bool,
+    pub hud_delay_ms: u32,
+    pub bindings: Vec<LauncherBinding>,
+    pub excluded_apps: Vec<String>,
+}
+
+impl Default for LauncherConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            leader_key: LeaderKeyKind::Space,
+            keep_tap_behavior: true,
+            hold_delay_ms: 170,
+            rollover_grace_ms: 130,
+            typing_cooldown_ms: 115,
+            repeat_space_with_shift: true,
+            allow_space_mouse_pan: true,
+            already_front_action: AlreadyFrontAction::Hide,
+            show_hud: true,
+            hud_delay_ms: 220,
+            bindings: default_launcher_bindings(),
+            excluded_apps: Vec::new(),
+        }
+    }
+}
+
+pub fn default_launcher_bindings() -> Vec<LauncherBinding> {
+    vec![
+        LauncherBinding {
+            id: "bind-s".to_owned(),
+            key: "S".to_owned(),
+            label: "Safari".to_owned(),
+            action_type: LauncherActionType::App,
+            target: "com.apple.Safari".to_owned(),
+            enabled: true,
+            children: Vec::new(),
+        },
+        LauncherBinding {
+            id: "bind-f".to_owned(),
+            key: "F".to_owned(),
+            label: "访达与目录".to_owned(),
+            action_type: LauncherActionType::Group,
+            target: String::new(),
+            enabled: true,
+            children: vec![
+                LauncherBinding {
+                    id: "bind-f-finder".to_owned(),
+                    key: "F".to_owned(),
+                    label: "访达".to_owned(),
+                    action_type: LauncherActionType::App,
+                    target: "com.apple.finder".to_owned(),
+                    enabled: true,
+                    children: Vec::new(),
+                },
+                LauncherBinding {
+                    id: "bind-f-downloads".to_owned(),
+                    key: "D".to_owned(),
+                    label: "下载目录".to_owned(),
+                    action_type: LauncherActionType::Folder,
+                    target: "~/Downloads".to_owned(),
+                    enabled: true,
+                    children: Vec::new(),
+                },
+                LauncherBinding {
+                    id: "bind-f-apps".to_owned(),
+                    key: "A".to_owned(),
+                    label: "应用程序".to_owned(),
+                    action_type: LauncherActionType::Folder,
+                    target: "/Applications".to_owned(),
+                    enabled: true,
+                    children: Vec::new(),
+                },
+                LauncherBinding {
+                    id: "bind-f-desktop".to_owned(),
+                    key: "K".to_owned(),
+                    label: "桌面".to_owned(),
+                    action_type: LauncherActionType::Folder,
+                    target: "~/Desktop".to_owned(),
+                    enabled: true,
+                    children: Vec::new(),
+                },
+            ],
+        },
+        LauncherBinding {
+            id: "bind-t".to_owned(),
+            key: "T".to_owned(),
+            label: "终端".to_owned(),
+            action_type: LauncherActionType::App,
+            target: "com.apple.Terminal".to_owned(),
+            enabled: true,
+            children: Vec::new(),
+        },
+        LauncherBinding {
+            id: "bind-n".to_owned(),
+            key: "N".to_owned(),
+            label: "备忘录".to_owned(),
+            action_type: LauncherActionType::App,
+            target: "com.apple.Notes".to_owned(),
+            enabled: true,
+            children: Vec::new(),
+        },
+    ]
+}
+
+/// Complete BetterMac engine configuration shared across Rust and TSX.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineConfig {
+    pub master_enabled: bool,
+    pub window: WindowConfig,
+    pub mouse: MouseConfig,
+    #[serde(default)]
+    pub launcher: LauncherConfig,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            master_enabled: true,
+            window: WindowConfig::default(),
+            mouse: MouseConfig::default(),
+            launcher: LauncherConfig::default(),
+        }
+    }
+}
+
+/// Live telemetry and permission status returned to TSX.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    pub accessibility_trusted: bool,
+    #[serde(default)]
+    pub input_monitoring_granted: bool,
+    pub tap_running: bool,
+    pub master_enabled: bool,
+    pub window_active: bool,
+    pub mouse_active: bool,
+    pub launcher_active: bool,
+    pub system_drag_gesture_enabled: bool,
+    pub pointer_accel_overridden: bool,
+    pub window_actions_count: u64,
+    pub smooth_scroll_frames: u64,
+    pub debounced_clicks: u64,
+    pub button_remaps_count: u64,
+    pub launcher_triggers_count: u64,
+    pub last_error: Option<String>,
+}
+
+/// Ultra-lightweight snapshot polled at ~50ms for instant floating HUD show/hide & group navigation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LauncherHudState {
+    pub visible: bool,
+    pub leader_held: bool,
+    #[serde(default)]
+    pub active_group_path: Vec<String>,
+    #[serde(default)]
+    pub breadcrumb: Vec<String>,
+    pub last_triggered_key: Option<String>,
+    pub last_triggered_label: Option<String>,
+    pub trigger_seq: u64,
+}
+
+/// A desktop application (running or installed) shown in pickers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningAppInfo {
+    pub name: String,
+    pub bundle_id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_roundtrips_json() {
+        let cfg = EngineConfig::default();
+        let json = serde_json::to_string(&cfg).expect("serialize");
+        let back: EngineConfig = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(cfg, back);
+    }
+
+    #[test]
+    fn default_bindings_include_nested_finder_group() {
+        let bindings = default_launcher_bindings();
+        let group = bindings
+            .iter()
+            .find(|b| b.key == "F")
+            .expect("F group binding");
+        assert_eq!(group.action_type, LauncherActionType::Group);
+        assert_eq!(group.label, "访达与目录");
+        assert!(group.target.is_empty());
+        let child_keys: Vec<&str> = group.children.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(child_keys, vec!["F", "D", "A", "K"]);
+    }
+
+    #[test]
+    fn legacy_binding_without_children_field_deserializes() {
+        let legacy = r#"{"id":"x","key":"S","label":"Safari","actionType":"app","target":"com.apple.Safari","enabled":true}"#;
+        let parsed: LauncherBinding = serde_json::from_str(legacy).expect("parse legacy");
+        assert!(parsed.children.is_empty());
+        let re = serde_json::to_string(&parsed).expect("serialize");
+        assert!(!re.contains("children"), "empty children should be skipped");
+    }
+
+    #[test]
+    fn modifier_mask_matches_exact_ctrl_cmd() {
+        let ctrl_cmd = ModifierMask::new(true, true, false, false);
+        let flags_ctrl_cmd = (1_u64 << 18) | (1_u64 << 20);
+        let flags_ctrl_cmd_shift = flags_ctrl_cmd | (1_u64 << 17);
+        assert!(ctrl_cmd.matches_cg_flags(flags_ctrl_cmd));
+        assert!(!ctrl_cmd.matches_cg_flags(flags_ctrl_cmd_shift));
+        assert!(!ctrl_cmd.matches_cg_flags(1_u64 << 20));
+    }
+}

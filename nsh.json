@@ -1,0 +1,36 @@
+{
+  "name": "BetterMac",
+  "id": "com.yee.bettermac",
+  "version": "1.0.0",
+  "build": 1,
+  "icon": "assets/icon.png",
+  "window": {
+    "title": "BetterMac",
+    "defaultSize": { "width": 1060, "height": 760 },
+    "minSize": { "width": 880, "height": 600 },
+    "titleBar": {
+      "style": "hidden",
+      "height": 52,
+      "controlsOffset": { "x": 28, "y": 26 }
+    },
+    "transparent": true,
+    "backdrop": "window",
+    "closeOnPress": false
+  },
+  "macos": {
+    "activationPolicy": "accessory"
+  },
+  "capabilities": {
+    "application": true,
+    "windows": {
+      "kinds": ["normal", "dialog", "panel", "popup", "overlay"],
+      "levels": ["normal", "floating", "aboveDock"],
+      "overlay": true
+    }
+  },
+  "dependencies": {
+    "bettermac-native": {
+      "path": "ext/bettermac-native"
+    }
+  }
+}

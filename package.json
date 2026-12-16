@@ -1,0 +1,17 @@
+{
+  "name": "bettermac",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "BetterMac — Native macOS Liquid Glass utility built with NSH (TSX + Rust)",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:server": "node scripts/dev.mjs --server-only",
+    "dev:fps": "node scripts/dev.mjs --fps",
+    "nsh": "node scripts/nsh.mjs",
+    "check": "node scripts/nsh.mjs check .",
+    "test": "node scripts/nsh.mjs test",
+    "build": "node scripts/nsh.mjs build App.tsx --release",
+    "package": "node scripts/nsh.mjs package --target macos"
+  }
+}

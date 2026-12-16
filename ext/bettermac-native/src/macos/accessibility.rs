@@ -1,0 +1,525 @@
+use std::collections::BTreeMap;
+use std::ffi::{CStr, c_char, c_void};
+use std::process::Command;
+use std::ptr;
+
+use crate::config::RunningAppInfo;
+use crate::geometry::{Point2D, Size2D};
+use crate::macos::ffi::*;
+
+/// Check whether this process currently holds macOS Accessibility permission.
+pub fn is_trusted() -> bool {
+    unsafe { AXIsProcessTrusted() != 0 }
+}
+
+/// Prompt the macOS system dialog requesting Accessibility permission.
+pub fn prompt_trust() -> bool {
+    unsafe {
+        let keys = [kAXTrustedCheckOptionPrompt as CFTypeRef];
+        let values = [kCFBooleanTrue];
+        let dict = CFDictionaryCreate(
+            ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            &kCFTypeDictionaryKeyCallBacks as *const c_void,
+            &kCFTypeDictionaryValueCallBacks as *const c_void,
+        );
+        let trusted = AXIsProcessTrustedWithOptions(dict) != 0;
+        if !dict.is_null() {
+            CFRelease(dict as CFTypeRef);
+        }
+        trusted
+    }
+}
+
+/// Open System Settings directly to Privacy & Security -> Accessibility.
+pub fn open_accessibility_settings() {
+    let _ = Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        .spawn();
+}
+
+/// Check macOS built-in `NSWindowShouldDragOnGesture` preference (which conflicts with Ctrl+Cmd drag).
+pub fn get_system_drag_gesture() -> bool {
+    let output = Command::new("defaults")
+        .args(["read", "-g", "NSWindowShouldDragOnGesture"])
+        .output();
+    match output {
+        Ok(out) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
+            text == "1" || text == "true" || text == "yes"
+        }
+        _ => false,
+    }
+}
+
+/// Enable or disable macOS built-in `NSWindowShouldDragOnGesture` global default.
+pub fn set_system_drag_gesture(enabled: bool) -> bool {
+    let val = if enabled { "true" } else { "false" };
+    Command::new("defaults")
+        .args(["write", "-g", "NSWindowShouldDragOnGesture", "-bool", val])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Resolve bundle identifier for a given process ID via `NSRunningApplication`.
+pub fn bundle_id_for_pid(pid: i32) -> Option<String> {
+    unsafe {
+        let cls = objc_getClass(c"NSRunningApplication".as_ptr());
+        if cls.is_null() {
+            return None;
+        }
+        let sel_from_pid = sel_registerName(c"runningApplicationWithProcessIdentifier:".as_ptr());
+        let msg_from_pid: extern "C" fn(*mut c_void, *mut c_void, i32) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let app = msg_from_pid(cls, sel_from_pid, pid);
+        if app.is_null() {
+            return None;
+        }
+        nsstring_prop(app, c"bundleIdentifier")
+    }
+}
+
+/// Activate the owning application for a PID so the moved/resized window comes to front.
+pub fn activate_pid(pid: i32) {
+    unsafe {
+        let cls = objc_getClass(c"NSRunningApplication".as_ptr());
+        if cls.is_null() {
+            return;
+        }
+        let sel_from_pid = sel_registerName(c"runningApplicationWithProcessIdentifier:".as_ptr());
+        let msg_from_pid: extern "C" fn(*mut c_void, *mut c_void, i32) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let app = msg_from_pid(cls, sel_from_pid, pid);
+        if app.is_null() {
+            return;
+        }
+        // NSApplicationActivateIgnoringOtherApps = 1 << 1
+        let sel_activate = sel_registerName(c"activateWithOptions:".as_ptr());
+        let msg_activate: extern "C" fn(*mut c_void, *mut c_void, usize) -> bool =
+            std::mem::transmute(objc_msgSend as *const ());
+        let _ = msg_activate(app, sel_activate, 1 << 1);
+    }
+}
+
+/// Return currently running regular GUI applications (sorted by name, deduplicated by bundle ID).
+pub fn get_running_apps() -> Vec<RunningAppInfo> {
+    let mut apps = BTreeMap::<String, String>::new();
+    unsafe {
+        let ws_cls = objc_getClass(c"NSWorkspace".as_ptr());
+        if ws_cls.is_null() {
+            return Vec::new();
+        }
+        let sel_shared = sel_registerName(c"sharedWorkspace".as_ptr());
+        let msg_id: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let ws = msg_id(ws_cls, sel_shared);
+        if ws.is_null() {
+            return Vec::new();
+        }
+        let sel_running = sel_registerName(c"runningApplications".as_ptr());
+        let list = msg_id(ws, sel_running);
+        if list.is_null() {
+            return Vec::new();
+        }
+
+        let sel_count = sel_registerName(c"count".as_ptr());
+        let msg_usize: extern "C" fn(*mut c_void, *mut c_void) -> usize =
+            std::mem::transmute(objc_msgSend as *const ());
+        let count = msg_usize(list, sel_count);
+
+        let sel_at = sel_registerName(c"objectAtIndex:".as_ptr());
+        let msg_at: extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let sel_policy = sel_registerName(c"activationPolicy".as_ptr());
+        let msg_isize: extern "C" fn(*mut c_void, *mut c_void) -> isize =
+            std::mem::transmute(objc_msgSend as *const ());
+
+        for idx in 0..count {
+            let app = msg_at(list, sel_at, idx);
+            if app.is_null() {
+                continue;
+            }
+            // NSApplicationActivationPolicyRegular == 0
+            if msg_isize(app, sel_policy) != 0 {
+                continue;
+            }
+            let Some(bundle_id) = nsstring_prop(app, c"bundleIdentifier") else {
+                continue;
+            };
+            if bundle_id == "com.yee.bettermac" {
+                continue;
+            }
+            let name = nsstring_prop(app, c"localizedName").unwrap_or_else(|| bundle_id.clone());
+            apps.entry(bundle_id).or_insert(name);
+        }
+    }
+
+    let mut result: Vec<RunningAppInfo> = apps
+        .into_iter()
+        .map(|(bundle_id, name)| RunningAppInfo { name, bundle_id })
+        .collect();
+    result.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    result
+}
+
+/// Return the bundle identifier of the currently frontmost active macOS application.
+pub fn frontmost_bundle_id() -> Option<String> {
+    unsafe {
+        let ws_cls = objc_getClass(c"NSWorkspace".as_ptr());
+        if ws_cls.is_null() {
+            return None;
+        }
+        let sel_shared = sel_registerName(c"sharedWorkspace".as_ptr());
+        let msg_id: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let ws = msg_id(ws_cls, sel_shared);
+        if ws.is_null() {
+            return None;
+        }
+        let sel_front = sel_registerName(c"frontmostApplication".as_ptr());
+        let app = msg_id(ws, sel_front);
+        if app.is_null() {
+            return None;
+        }
+        nsstring_prop(app, c"bundleIdentifier")
+    }
+}
+
+/// Hide the frontmost application if its bundle ID matches `target_bundle_id`.
+/// Returns `true` if the app was frontmost and hidden.
+pub fn hide_if_frontmost(target_bundle_id: &str) -> bool {
+    unsafe {
+        let ws_cls = objc_getClass(c"NSWorkspace".as_ptr());
+        if ws_cls.is_null() {
+            return false;
+        }
+        let sel_shared = sel_registerName(c"sharedWorkspace".as_ptr());
+        let msg_id: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let ws = msg_id(ws_cls, sel_shared);
+        if ws.is_null() {
+            return false;
+        }
+        let sel_front = sel_registerName(c"frontmostApplication".as_ptr());
+        let app = msg_id(ws, sel_front);
+        if app.is_null() {
+            return false;
+        }
+        let Some(front_id) = nsstring_prop(app, c"bundleIdentifier") else {
+            return false;
+        };
+        if !front_id.eq_ignore_ascii_case(target_bundle_id) {
+            return false;
+        }
+        let sel_hide = sel_registerName(c"hide".as_ptr());
+        let msg_bool: extern "C" fn(*mut c_void, *mut c_void) -> bool =
+            std::mem::transmute(objc_msgSend as *const ());
+        msg_bool(app, sel_hide)
+    }
+}
+
+/// Scan standard macOS Applications folders and running apps to build a deduplicated app catalog.
+pub fn get_installed_apps() -> Vec<RunningAppInfo> {
+    let mut map = BTreeMap::<String, String>::new();
+
+    for running in get_running_apps() {
+        map.entry(running.bundle_id).or_insert(running.name);
+    }
+
+    let dirs = [
+        std::path::PathBuf::from("/Applications"),
+        std::path::PathBuf::from("/System/Applications"),
+        std::path::PathBuf::from("/System/Applications/Utilities"),
+        std::env::var_os("HOME")
+            .map(|h| std::path::PathBuf::from(h).join("Applications"))
+            .unwrap_or_default(),
+    ];
+
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("app") {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let bundle_id = read_app_bundle_id(&path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+            if bundle_id == "com.yee.bettermac" {
+                continue;
+            }
+            map.entry(bundle_id).or_insert_with(|| stem.to_owned());
+        }
+    }
+
+    let mut list: Vec<RunningAppInfo> = map
+        .into_iter()
+        .map(|(bundle_id, name)| RunningAppInfo { name, bundle_id })
+        .collect();
+    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    list
+}
+
+fn read_app_bundle_id(app_path: &std::path::Path) -> Option<String> {
+    let plist_path = app_path.join("Contents/Info.plist");
+    let out = Command::new("/usr/libexec/PlistBuddy")
+        .args(["-c", "Print :CFBundleIdentifier"])
+        .arg(&plist_path)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (!id.is_empty()).then_some(id)
+}
+
+unsafe fn nsstring_prop(obj: *mut c_void, selector: &CStr) -> Option<String> {
+    unsafe {
+        let sel = sel_registerName(selector.as_ptr());
+        let msg_id: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let ns_str = msg_id(obj, sel);
+        if ns_str.is_null() {
+            return None;
+        }
+        let sel_utf8 = sel_registerName(c"UTF8String".as_ptr());
+        let msg_cstr: extern "C" fn(*mut c_void, *mut c_void) -> *const c_char =
+            std::mem::transmute(objc_msgSend as *const ());
+        let ptr = msg_cstr(ns_str, sel_utf8);
+        if ptr.is_null() {
+            return None;
+        }
+        Some(CStr::from_ptr(ptr).to_string_lossy().into_owned())
+    }
+}
+
+/// RAII handle for a macOS Accessibility window and its owning application element.
+pub struct AxWindow {
+    window: AXUIElementRef,
+    app: AXUIElementRef,
+    pub pid: i32,
+    pub bundle_id: Option<String>,
+    enhanced_ui_was_enabled: bool,
+}
+
+// SAFETY: AXUIElementRef is thread-safe for Accessibility IPC calls in macOS.
+unsafe impl Send for AxWindow {}
+
+impl AxWindow {
+    /// Locate the window currently beneath screen point `(x, y)`.
+    pub fn under_cursor(x: f64, y: f64) -> Option<Self> {
+        unsafe {
+            let sys = AXUIElementCreateSystemWide();
+            if sys.is_null() {
+                return None;
+            }
+            let mut elem: AXUIElementRef = ptr::null_mut();
+            let err = AXUIElementCopyElementAtPosition(sys, x as f32, y as f32, &mut elem);
+            CFRelease(sys as CFTypeRef);
+            if err != kAXErrorSuccess || elem.is_null() {
+                return None;
+            }
+
+            let window = find_enclosing_window(elem);
+            CFRelease(elem as CFTypeRef);
+            let window = window?;
+
+            let mut pid: i32 = 0;
+            if AXUIElementGetPid(window, &mut pid) != kAXErrorSuccess || pid <= 0 {
+                CFRelease(window as CFTypeRef);
+                return None;
+            }
+            let app = AXUIElementCreateApplication(pid);
+            let bundle_id = bundle_id_for_pid(pid);
+
+            Some(Self {
+                window,
+                app,
+                pid,
+                bundle_id,
+                enhanced_ui_was_enabled: false,
+            })
+        }
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        unsafe {
+            let attr = CfStr::new("AXFullScreen");
+            let mut val: CFTypeRef = ptr::null();
+            if AXUIElementCopyAttributeValue(self.window, attr.0, &mut val) == kAXErrorSuccess
+                && !val.is_null()
+            {
+                let res = CFGetTypeID(val) == CFBooleanGetTypeID() && CFBooleanGetValue(val) != 0;
+                CFRelease(val);
+                return res;
+            }
+            false
+        }
+    }
+
+    pub fn position(&self) -> Option<Point2D> {
+        unsafe {
+            let attr = CfStr::new("AXPosition");
+            let mut val: CFTypeRef = ptr::null();
+            if AXUIElementCopyAttributeValue(self.window, attr.0, &mut val) != kAXErrorSuccess
+                || val.is_null()
+            {
+                return None;
+            }
+            let mut pt = CGPoint::default();
+            let ok = AXValueGetValue(val as AXValueRef, kAXValueCGPointType, &mut pt as *mut _ as *mut c_void) != 0;
+            CFRelease(val);
+            ok.then_some(Point2D { x: pt.x, y: pt.y })
+        }
+    }
+
+    pub fn size(&self) -> Option<Size2D> {
+        unsafe {
+            let attr = CfStr::new("AXSize");
+            let mut val: CFTypeRef = ptr::null();
+            if AXUIElementCopyAttributeValue(self.window, attr.0, &mut val) != kAXErrorSuccess
+                || val.is_null()
+            {
+                return None;
+            }
+            let mut sz = CGSize::default();
+            let ok = AXValueGetValue(val as AXValueRef, kAXValueCGSizeType, &mut sz as *mut _ as *mut c_void) != 0;
+            CFRelease(val);
+            ok.then_some(Size2D {
+                width: sz.width,
+                height: sz.height,
+            })
+        }
+    }
+
+    pub fn set_position(&self, pos: Point2D) {
+        unsafe {
+            let pt = CGPoint { x: pos.x, y: pos.y };
+            let ax_val = AXValueCreate(kAXValueCGPointType, &pt as *const _ as *const c_void);
+            if ax_val.is_null() {
+                return;
+            }
+            let attr = CfStr::new("AXPosition");
+            let _ = AXUIElementSetAttributeValue(self.window, attr.0, ax_val as CFTypeRef);
+            CFRelease(ax_val as CFTypeRef);
+        }
+    }
+
+    pub fn set_size(&self, size: Size2D) {
+        unsafe {
+            let sz = CGSize {
+                width: size.width,
+                height: size.height,
+            };
+            let ax_val = AXValueCreate(kAXValueCGSizeType, &sz as *const _ as *const c_void);
+            if ax_val.is_null() {
+                return;
+            }
+            let attr = CfStr::new("AXSize");
+            let _ = AXUIElementSetAttributeValue(self.window, attr.0, ax_val as CFTypeRef);
+            CFRelease(ax_val as CFTypeRef);
+        }
+    }
+
+    pub fn raise_and_focus(&self) {
+        unsafe {
+            let raise = CfStr::new("AXRaise");
+            let _ = AXUIElementPerformAction(self.window, raise.0);
+        }
+        activate_pid(self.pid);
+    }
+
+    /// Temporarily disable `AXEnhancedUserInterface` (prevents lag on Chrome / Electron / VS Code).
+    pub fn suspend_enhanced_ui(&mut self) {
+        if self.app.is_null() {
+            return;
+        }
+        unsafe {
+            let attr = CfStr::new("AXEnhancedUserInterface");
+            let mut val: CFTypeRef = ptr::null();
+            if AXUIElementCopyAttributeValue(self.app, attr.0, &mut val) == kAXErrorSuccess
+                && !val.is_null()
+            {
+                let was_on = CFGetTypeID(val) == CFBooleanGetTypeID() && CFBooleanGetValue(val) != 0;
+                CFRelease(val);
+                if was_on {
+                    let _ = AXUIElementSetAttributeValue(self.app, attr.0, kCFBooleanFalse);
+                    self.enhanced_ui_was_enabled = true;
+                }
+            }
+        }
+    }
+
+    pub fn restore_enhanced_ui(&mut self) {
+        if !self.enhanced_ui_was_enabled || self.app.is_null() {
+            return;
+        }
+        unsafe {
+            let attr = CfStr::new("AXEnhancedUserInterface");
+            let _ = AXUIElementSetAttributeValue(self.app, attr.0, kCFBooleanTrue);
+        }
+        self.enhanced_ui_was_enabled = false;
+    }
+}
+
+impl Drop for AxWindow {
+    fn drop(&mut self) {
+        self.restore_enhanced_ui();
+        unsafe {
+            if !self.window.is_null() {
+                CFRelease(self.window as CFTypeRef);
+            }
+            if !self.app.is_null() {
+                CFRelease(self.app as CFTypeRef);
+            }
+        }
+    }
+}
+
+unsafe fn find_enclosing_window(start: AXUIElementRef) -> Option<AXUIElementRef> {
+    unsafe {
+        let role_attr = CfStr::new("AXRole");
+        let win_attr = CfStr::new("AXWindow");
+        let parent_attr = CfStr::new("AXParent");
+
+        // Fast path: check `AXWindow` attribute directly first.
+        let mut direct_win: CFTypeRef = ptr::null();
+        if AXUIElementCopyAttributeValue(start, win_attr.0, &mut direct_win) == kAXErrorSuccess
+            && !direct_win.is_null()
+        {
+            return Some(direct_win as AXUIElementRef);
+        }
+
+        // Walk up `AXParent` chain looking for `AXRole == "AXWindow"`.
+        let mut current = CFRetain(start as CFTypeRef) as AXUIElementRef;
+        for _ in 0..16 {
+            let mut role_val: CFTypeRef = ptr::null();
+            if AXUIElementCopyAttributeValue(current, role_attr.0, &mut role_val) == kAXErrorSuccess
+                && !role_val.is_null()
+            {
+                let is_win = cf_string_to_rust(role_val).as_deref() == Some("AXWindow");
+                CFRelease(role_val);
+                if is_win {
+                    return Some(current);
+                }
+            }
+
+            let mut parent: CFTypeRef = ptr::null();
+            let err = AXUIElementCopyAttributeValue(current, parent_attr.0, &mut parent);
+            CFRelease(current as CFTypeRef);
+            if err != kAXErrorSuccess || parent.is_null() {
+                return None;
+            }
+            current = parent as AXUIElementRef;
+        }
+        CFRelease(current as CFTypeRef);
+        None
+    }
+}

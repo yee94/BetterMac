@@ -1,0 +1,9 @@
+.DS_Store
+*.log
+node_modules/
+dist/
+
+# Generated NSH / Rust build artifacts
+.nsh/
+target/
+ext/*/target/

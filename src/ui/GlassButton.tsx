@@ -1,0 +1,65 @@
+import { Text, type ViewStyle } from "nsh";
+import { Button } from "nsh/base";
+import { liquidGlassPill, springMotion, usePalette } from "../theme/tokens";
+
+export type GlassButtonVariant = "primary" | "glass" | "subtle" | "danger";
+
+export interface GlassButtonProps {
+  label: string;
+  variant?: GlassButtonVariant;
+  disabled?: boolean;
+  compact?: boolean;
+  style?: ViewStyle;
+  onPress: () => void;
+}
+
+/**
+ * Tactile macOS Liquid Glass capsule button with native NSGlassEffectView
+ * refraction, directional top specular sheen, and spring press physics.
+ */
+export function GlassButton(props: GlassButtonProps) {
+  const pal = () => usePalette();
+  const variant = () => props.variant ?? "glass";
+
+  const textColor = () => {
+    const p = pal();
+    const v = variant();
+    if (v === "primary") return p.textOnAccent;
+    if (v === "danger") return p.danger;
+    return p.textPrimary;
+  };
+
+  return (
+    <Button
+      disabled={props.disabled}
+      onPress={props.onPress}
+      accessibilityLabel={props.label}
+      style={[
+        liquidGlassPill(variant(), 999),
+        {
+          paddingHorizontal: props.compact ? 13 : 17,
+          paddingVertical: props.compact ? 6.5 : 8.5,
+          alignItems: "center",
+          justifyContent: "center",
+          ...springMotion(),
+        },
+        props.style,
+      ]}
+      hoverStyle={{
+        opacity: variant() === "primary" ? 0.94 : 1,
+        backgroundColor:
+          variant() === "primary"
+            ? pal().accent
+            : variant() === "danger"
+              ? pal().dangerSoft
+              : pal().controlHoverBg,
+      }}
+      activeStyle={{ opacity: 0.84, transform: [{ scale: 0.96 }] }}
+      disabledStyle={{ opacity: 0.42 }}
+    >
+      <Text style={{ fontSize: props.compact ? 12 : 13, fontWeight: "600", color: textColor() }}>
+        {props.label}
+      </Text>
+    </Button>
+  );
+}
