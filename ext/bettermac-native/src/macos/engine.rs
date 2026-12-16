@@ -489,7 +489,7 @@ impl BetterMacRuntime {
         }
 
         if !gestures_enabled && let Ok(mut local) = self.tap_state.lock() {
-            local.right_gesture = RightGesture::Idle;
+            local.right_gesture.cancel();
         }
 
         if !mouse_enabled {
@@ -582,7 +582,7 @@ impl BetterMacRuntime {
             local.swallow_cancelled_button = None;
             local.swallow_esc_up = false;
             local.swallowed_remapped_buttons.clear();
-            local.right_gesture = RightGesture::Idle;
+            local.right_gesture.cancel();
         }
         if let Ok(mut sm) = self.launcher_state.lock() {
             let _ = sm.reset();
@@ -882,7 +882,7 @@ impl BetterMacRuntime {
             if let Ok(mut local) = self.tap_state.lock() {
                 self.end_window_session(&mut local);
                 local.hover_cancelled = false;
-                local.right_gesture = RightGesture::Idle;
+                local.right_gesture.cancel();
             }
             let port_addr = self.tap_port_addr.load(Ordering::SeqCst);
             if port_addr != 0 {
@@ -970,9 +970,28 @@ impl BetterMacRuntime {
                 }).unwrap_or(Outcome::Pass);
                 match outcome {
                     Outcome::Pass => {}
+                    Outcome::Swipe(swipe) => {
+                        swipe.post();
+                        if released {
+                            self.button_remaps_count.fetch_add(1, Ordering::Relaxed);
+                        }
+                        return ptr::null_mut();
+                    }
                     Outcome::Swallow => return ptr::null_mut(),
                     Outcome::Trigger(action) => {
-                        perform_button_action(action);
+                        // Post outside the right-up callback, after WindowServer has processed release.
+                        unsafe extern "C" fn perform(ctx: *mut c_void) {
+                            let action = unsafe { *Box::from_raw(ctx.cast::<MouseButtonAction>()) };
+                            perform_button_action(action);
+                        }
+                        unsafe {
+                            dispatch_after_f(
+                                dispatch_time(0, 20_000_000),
+                                ptr::addr_of_mut!(_dispatch_main_q),
+                                Box::into_raw(Box::new(action)).cast(),
+                                perform,
+                            );
+                        }
                         self.button_remaps_count.fetch_add(1, Ordering::Relaxed);
                         return ptr::null_mut();
                     }

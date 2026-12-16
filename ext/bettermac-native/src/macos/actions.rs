@@ -40,7 +40,13 @@ pub fn post_single_key(key_code: CGKeyCode, key_down: bool, flags: CGEventFlags)
         if ev.is_null() {
             return;
         }
-        CGEventSetFlags(ev, flags);
+        // Keep Quartz's arrow-key identity bits without inheriting unrelated held modifiers.
+        let arrow_flags = if (123..=126).contains(&key_code) {
+            CGEventGetFlags(ev) & (kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn)
+        } else {
+            0
+        };
+        CGEventSetFlags(ev, flags | arrow_flags);
         CGEventSetIntegerValueField(ev, kCGEventSourceUserData, BETTERMAC_EVENT_USER_DATA);
         CGEventPost(kCGHIDEventTap, ev);
         CFRelease(ev as CFTypeRef);

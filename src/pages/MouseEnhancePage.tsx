@@ -305,7 +305,7 @@ export function MouseEnhancePage() {
         </View>
       </GlassCard>
 
-      <GlassCard title="Control + 右键手势" subtitle="按住 Control 和鼠标右键滑动，效果与按 Control + 方向键一致。">
+      <GlassCard title="Control + 右键手势" subtitle="按住 Control 和右键滑动，拖回起点可取消。系统不支持连续手势时，松开右键触发对应快捷键。">
         <SettingRow
           title="四向滑动"
           description="↑ 调度中心　↓ 当前应用窗口　← 上一个桌面　→ 下一个桌面"

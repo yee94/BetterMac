@@ -1,6 +1,7 @@
 pub mod accessibility;
 pub mod actions;
 mod cursor;
+mod dock_swipe;
 pub mod engine;
 pub mod ffi;
 pub mod icons;

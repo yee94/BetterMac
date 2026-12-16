@@ -93,6 +93,8 @@ pub const kCGEventFlagMaskShift: CGEventFlags = 1 << 17;
 pub const kCGEventFlagMaskControl: CGEventFlags = 1 << 18;
 pub const kCGEventFlagMaskAlternate: CGEventFlags = 1 << 19;
 pub const kCGEventFlagMaskCommand: CGEventFlags = 1 << 20;
+pub const kCGEventFlagMaskNumericPad: CGEventFlags = 1 << 21;
+pub const kCGEventFlagMaskSecondaryFn: CGEventFlags = 1 << 23;
 
 // CoreGraphics Scroll Units
 pub const kCGScrollEventUnitPixel: CGScrollEventUnit = 0;
