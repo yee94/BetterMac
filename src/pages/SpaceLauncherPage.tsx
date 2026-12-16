@@ -509,7 +509,6 @@ export function SpaceLauncherPage() {
       {/* Spacious macOS native header */}
       <PageHeader
         title="快捷启动"
-        subtitle="按住空格 + 字母即可直达常用应用与目录，支持多级分组（如 F → D）与 Tap-Hold 防高速盲打误触引擎。"
         toggle={{
           checked: l().enabled,
           disabled: !config().masterEnabled,
@@ -553,22 +552,13 @@ export function SpaceLauncherPage() {
             >
               <Icon name="alert" size={16} color={pal().warning} />
             </View>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ fontSize: 13, fontWeight: "600", color: pal().textPrimary }}>
-                {!st().accessibilityTrusted
-                  ? "需要辅助功能授权才可生效"
-                  : !st().inputMonitoringGranted
-                    ? "需要输入监控授权才可生效"
-                    : "全局按键监听尚未就绪"}
-              </Text>
-              <Text style={{ fontSize: 12, lineHeight: 17, color: pal().textSecondary }}>
-                {!st().accessibilityTrusted
-                  ? "当前尚未获得系统辅助功能权限，快捷启动配置已保存但暂未接管全局按键。"
-                  : !st().inputMonitoringGranted
-                    ? "快捷启动需要「输入监控」权限以识别先导键与连续按键序列，授权后立即生效。"
-                    : "辅助功能或输入监控监听尚未启动，请在系统设置中重新勾选 BetterMac 后生效。"}
-              </Text>
-            </View>
+            <Text style={{ flex: 1, fontSize: 13, fontWeight: "600", color: pal().textPrimary }}>
+              {!st().accessibilityTrusted
+                ? "需要辅助功能授权"
+                : !st().inputMonitoringGranted
+                  ? "需要输入监控授权"
+                  : "全局按键监听未就绪"}
+            </Text>
           </View>
 
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -601,10 +591,7 @@ export function SpaceLauncherPage() {
       </If>
 
       {/* Leader key settings */}
-      <GlassCard
-        title="先导键与触发方式"
-        subtitle={`当前：按住 ${formatLeaderKey(l().leaderKey)} 再按字母即可直达目标，支持多级分组连续触发。`}
-      >
+      <GlassCard icon="keyboard" title="先导键与触发方式">
         <View style={{ gap: 16 }}>
           <FeatureIllustration
             name="launcher-space-hold"
@@ -625,8 +612,8 @@ export function SpaceLauncherPage() {
           <GlassDivider />
 
           <SettingRow
-            title="保留短按原功能（打字不中断）"
-            description="快速轻点先导键照常输出空格，只有按住配合字母才会激活快捷启动。"
+            icon="spacebar"
+            title="保留短按原功能"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
@@ -642,8 +629,8 @@ export function SpaceLauncherPage() {
             <View style={{ gap: 14 }}>
               <GlassDivider />
               <SettingRow
+                icon="repeat"
                 title="Shift + Space 连续输入空格"
-                description="长按空格默认等待快捷键而非连发空格；需要连续敲空格时按住 Shift + Space 即可直通。"
                 disabled={moduleDisabled()}
                 right={
                   <GlassSwitch
@@ -656,8 +643,8 @@ export function SpaceLauncherPage() {
               />
               <GlassDivider />
               <SettingRow
+                icon="hand"
                 title="自动放行 Space + 鼠标拖动画布"
-                description="在 Figma、Photoshop 等设计软件中按住空格并点击拖拽时，自动交还空格键以平移画布。"
                 disabled={moduleDisabled()}
                 right={
                   <GlassSwitch
@@ -674,10 +661,7 @@ export function SpaceLauncherPage() {
       </GlassCard>
 
       {/* Anti-misfire Tap-Hold engine card with visual timeline illustration */}
-      <GlassCard
-        title="Tap-Hold 防高速打字误触引擎"
-        subtitle="融合打字冷却保护（prior-idle）与松键顺序判定（tap-hold-release），彻底解决盲打吞空格与误触。"
-      >
+      <GlassCard icon="shield" title="Tap-Hold 防高速打字误触引擎">
         <View style={{ gap: 16 }}>
           <FeatureIllustration
             name="launcher-tap-hold-timeline"
@@ -722,8 +706,8 @@ export function SpaceLauncherPage() {
 
       {/* Shortcut bindings card */}
       <GlassCard
+        icon="launcher"
         title="按键直达映射"
-        subtitle="支持单键直达常用应用，也支持「分组」两级间隔触发（例如按住 Space + F 进入目录分组，保持按住或松手后间隔再按 D 打开下载目录）。"
         badge={
           runtimeState() === "needsAuth"
             ? `待授权 · ${l().bindings.filter((b) => b.enabled).length} 项配置`
@@ -1075,7 +1059,7 @@ export function SpaceLauncherPage() {
                             }}
                           >
                             <Text style={{ fontSize: 11.5, color: pal().textSecondary }}>
-                              触发方式：按住 {formatLeaderKey(l().leaderKey)} → 按 {item().key} → 再按子键
+                              {formatLeaderKey(l().leaderKey)} → {item().key} → 子键
                             </Text>
                             <GlassButton
                               label={
@@ -1413,8 +1397,8 @@ export function SpaceLauncherPage() {
 
       {/* Floating Liquid Glass HUD card */}
       <GlassCard
+        icon="hud"
         title="液态玻璃浮动按键面板（HUD）"
-        subtitle="长按先导键超过延迟时间时轻柔浮现竖排命令面板，支持真实应用图标与多级分组导览；肌肉记忆盲按不会闪烁干扰。"
         headerRight={
           <GlassButton
             label={hudPreviewOpen() ? "关闭 HUD 预览" : "预览浮动 HUD"}
@@ -1465,8 +1449,8 @@ export function SpaceLauncherPage() {
           </If>
 
           <SettingRow
+            icon="hud"
             title="长按时显示竖排液态玻璃面板"
-            description="跨所有 macOS 桌面空间悬浮、不抢焦点、点击直通底层窗口。"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch

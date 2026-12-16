@@ -39,7 +39,7 @@ export function BrandLogo(props: { size?: number }) {
 
 export interface PageHeaderProps {
   title: string;
-  subtitle: string;
+  subtitle?: string;
   toggle?: {
     checked: boolean;
     disabled?: boolean;
@@ -109,9 +109,11 @@ export function PageHeader(props: PageHeaderProps) {
         >
           {props.title}
         </Text>
-        <Text style={{ fontSize: 13, lineHeight: 19, color: pal().textSecondary }}>
-          {props.subtitle}
-        </Text>
+        <If when={Boolean(props.subtitle)}>
+          <Text style={{ fontSize: 13, lineHeight: 19, color: pal().textSecondary }}>
+            {props.subtitle}
+          </Text>
+        </If>
       </View>
 
       <If when={Boolean(props.toggle)}>

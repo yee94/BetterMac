@@ -12,6 +12,7 @@ export type WindowTriggerMode = "drag" | "hover";
 
 export interface WindowConfig {
   enabled: boolean;
+  snapEnabled: boolean;
   moveEnabled: boolean;
   resizeEnabled: boolean;
   triggerMode: WindowTriggerMode;
@@ -240,6 +241,7 @@ export const DEFAULT_CONFIG: EngineConfig = {
   masterEnabled: true,
   window: {
     enabled: true,
+    snapEnabled: true,
     moveEnabled: true,
     resizeEnabled: true,
     triggerMode: "drag",

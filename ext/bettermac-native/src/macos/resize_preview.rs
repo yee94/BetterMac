@@ -89,31 +89,17 @@ unsafe extern "C" fn show(ctx: *mut c_void) {
         w + 12.0,
         h + 12.0,
     );
-    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
-        NSPanel::alloc(mtm),
-        frame,
-        NSWindowStyleMask::NonactivatingPanel,
-        NSBackingStoreType::Buffered,
-        false,
-    );
-    panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
-    panel.setIgnoresMouseEvents(true);
-    panel.setHidesOnDeactivate(false);
-    panel.setHasShadow(false);
-    panel.setOpaque(false);
-    panel.setBackgroundColor(Some(&NSColor::clearColor()));
-    panel.setLevel(NSFloatingWindowLevel);
-    let view = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, 0.0, w + 12.0, h + 12.0));
+    let (panel, view) = preview_panel(mtm, frame);
     let accent = NSColor::controlAccentColor();
     let draw = |bounds, radius, alpha| {
-        let shape = NSBox::initWithFrame(NSBox::alloc(mtm), bounds);
-        shape.setBoxType(NSBoxType::Custom);
-        shape.setTitlePosition(NSTitlePosition::NoTitle);
-        shape.setCornerRadius(radius);
-        shape.setBorderWidth(2.0);
-        shape.setBorderColor(&accent);
-        shape.setFillColor(&accent.colorWithAlphaComponent(alpha));
-        view.addSubview(&shape);
+        rounded_box(
+            &view,
+            bounds,
+            radius,
+            &accent.colorWithAlphaComponent(alpha),
+            &accent,
+            2.0,
+        );
     };
     draw(rect(6.0, 6.0, w, h), 12.0, 0.035);
     let x = if edges.left {
@@ -131,7 +117,50 @@ unsafe extern "C" fn show(ctx: *mut c_void) {
         h / 2.0
     };
     draw(rect(x, y, 12.0, 12.0), 6.0, 1.0);
-    panel.setContentView(Some(&view));
     panel.orderFrontRegardless();
     PANEL.set(Some(panel));
+}
+
+pub(super) fn preview_panel(
+    mtm: MainThreadMarker,
+    frame: NSRect,
+) -> (Retained<NSPanel>, Retained<NSView>) {
+    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+        NSPanel::alloc(mtm),
+        frame,
+        NSWindowStyleMask::NonactivatingPanel,
+        NSBackingStoreType::Buffered,
+        false,
+    );
+    panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
+    panel.setIgnoresMouseEvents(true);
+    panel.setHidesOnDeactivate(false);
+    panel.setHasShadow(false);
+    panel.setOpaque(false);
+    panel.setBackgroundColor(Some(&NSColor::clearColor()));
+    panel.setLevel(NSFloatingWindowLevel);
+    let view = NSView::initWithFrame(
+        NSView::alloc(mtm),
+        NSRect::new(NSPoint::new(0.0, 0.0), frame.size),
+    );
+    panel.setContentView(Some(&view));
+    (panel, view)
+}
+
+pub(super) fn rounded_box(
+    view: &NSView,
+    bounds: NSRect,
+    radius: f64,
+    fill: &NSColor,
+    line: &NSColor,
+    width: f64,
+) {
+    let shape = NSBox::initWithFrame(NSBox::alloc(view.mtm()), bounds);
+    shape.setBoxType(NSBoxType::Custom);
+    shape.setTitlePosition(NSTitlePosition::NoTitle);
+    shape.setCornerRadius(radius);
+    shape.setBorderWidth(width);
+    shape.setBorderColor(line);
+    shape.setFillColor(fill);
+    view.addSubview(&shape);
 }

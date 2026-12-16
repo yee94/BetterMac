@@ -38,7 +38,6 @@ export function WindowControlPage() {
       {/* Spacious macOS native header */}
       <PageHeader
         title="窗口操控"
-        subtitle="在窗口任意位置按住修饰键即可流畅移动与缩放，无需瞄准标题栏或细窄边框。"
         toggle={{
           checked: w().enabled,
           disabled: !config().masterEnabled,
@@ -55,15 +54,11 @@ export function WindowControlPage() {
       {/* Permission truth notice when enabled but engine is not yet authorized/active */}
       <If when={runtimeState() === "needsAuth"}>
         <GlassCard
+          icon="shield"
           title={
             st().accessibilityTrusted
-              ? "全局事件钩子未就绪，窗口操控暂未生效"
-              : "窗口操控待授权，当前尚未生效"
-          }
-          subtitle={
-            st().accessibilityTrusted
-              ? "已保存你的偏好配置，但全局事件钩子尚未启动。请前往系统设置重新确认辅助功能授权。"
-              : "已保存你的偏好配置，但任意位置拖移与缩放依赖 macOS 辅助功能权限，完成授权后将立即生效。"
+              ? "全局事件钩子未就绪"
+              : "需要辅助功能授权"
           }
           badge="待授权"
           badgeTone="warning"
@@ -82,7 +77,7 @@ export function WindowControlPage() {
       </If>
 
       {/* Trigger mode & move modifiers */}
-      <GlassCard title="触发方式与任意位置拖移" subtitle="支持经典按住鼠标拖动，也支持免点击直接移动指针。">
+      <GlassCard icon="move" title="触发方式与任意位置拖移">
         <View style={{ gap: 16 }}>
           <FeatureIllustration
             name="window-drag"
@@ -108,12 +103,8 @@ export function WindowControlPage() {
           <GlassDivider />
 
           <SettingRow
+            icon="move"
             title="移动窗口"
-            description={
-              w().triggerMode === "drag"
-                ? "按住修饰键并用左键在窗口任意位置拖动。"
-                : "按住修饰键直接滑动鼠标指针即可带着窗口移动。"
-            }
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
@@ -134,7 +125,7 @@ export function WindowControlPage() {
         </View>
       </GlassCard>
 
-      <GlassCard title="调整窗口大小" subtitle="靠近边缘时拉伸对应的边或角，在中间区域从右下角缩放。移入下方预览框试试。">
+      <GlassCard icon="maximize" title="调整窗口大小">
         <View style={{ gap: 16 }}>
           <FeatureIllustration
             name="window-resize"
@@ -148,14 +139,15 @@ export function WindowControlPage() {
           />
 
           <SettingRow
+            icon="maximize"
             title="缩放窗口"
             description={
-              w().triggerMode === "drag"
-                ? "按住缩放修饰键并用左键拖动以拉伸窗口尺寸，与移动共用同一个鼠标键。"
-                : w().moveEnabled && !w().moveModifiers.shift &&
-                    modifiersEqual({ ...w().moveModifiers, shift: true }, w().resizeModifiers)
-                  ? "移动时按住 Shift 调整大小，松开 Shift 继续移动。"
-                  : "按住缩放修饰键，直接移动鼠标调整大小。"
+              w().triggerMode === "hover" &&
+              w().moveEnabled &&
+              !w().moveModifiers.shift &&
+              modifiersEqual({ ...w().moveModifiers, shift: true }, w().resizeModifiers)
+                ? "移动时按住 Shift 调整大小，松开 Shift 继续移动。"
+                : undefined
             }
             disabled={moduleDisabled()}
             right={
@@ -172,7 +164,7 @@ export function WindowControlPage() {
             label="缩放窗口修饰键"
             hint={
               modifiersEqual(w().moveModifiers, w().resizeModifiers)
-                ? "移动与缩放使用同一个鼠标键，请为缩放设置不同于移动的修饰键组合。"
+                ? "与移动修饰键重复，请设置不同组合。"
                 : undefined
             }
             value={w().resizeModifiers}
@@ -182,8 +174,23 @@ export function WindowControlPage() {
         </View>
       </GlassCard>
 
+      <GlassCard
+        icon="overview"
+        title="智能吸附"
+        headerRight={
+          <GlassSwitch
+            checked={w().snapEnabled}
+            disabled={moduleDisabled()}
+            accessibilityLabel="启用智能吸附"
+            onChange={(snapEnabled) => updateWindowConfig({ snapEnabled })}
+          />
+        }
+      >
+        <FeatureIllustration name="window-snap" height={124} state={{ snapEnabled: w().snapEnabled }} />
+      </GlassCard>
+
       {/* Behavior & polish */}
-      <GlassCard title="交互体验与保护">
+      <GlassCard icon="sparkles" title="交互体验与保护">
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="window-polish"
@@ -198,8 +205,8 @@ export function WindowControlPage() {
           />
 
           <SettingRow
+            icon="bringToFront"
             title="操作时自动置顶窗口"
-            description="拖动或缩放后台窗口时同步将其激活并提到最前。"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
@@ -212,8 +219,8 @@ export function WindowControlPage() {
           />
           <GlassDivider />
           <SettingRow
+            icon="fullscreen"
             title="忽略全屏窗口"
-            description="在原生全屏应用或全屏游戏中自动放行，不误触发拖拽。"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
@@ -226,8 +233,8 @@ export function WindowControlPage() {
           />
           <GlassDivider />
           <SettingRow
+            icon="bolt"
             title="Electron / Chrome 流畅模式"
-            description="拖动期间临时关闭 AXEnhancedUserInterface，消除浏览器与 VS Code 拖移掉帧。"
             badge="推荐"
             disabled={moduleDisabled()}
             right={
@@ -241,8 +248,8 @@ export function WindowControlPage() {
           />
           <GlassDivider />
           <SettingRow
+            icon="rotateCcw"
             title="按 Esc 撤销本次移动或缩放"
-            description="拖拽中途按下 Esc 立即中断并将窗口恢复至原位置与尺寸。"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch

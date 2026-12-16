@@ -405,21 +405,17 @@ function MainApp() {
             }}
           >
             <BrandLogo size={36} />
-            <View style={{ flex: 1, gap: 1.5 }}>
-              <Text
-                style={{
-                  fontSize: 15,
-                  fontWeight: "700",
-                  letterSpacing: -0.35,
-                  color: pal().textPrimary,
-                }}
-              >
-                BetterMac
-              </Text>
-              <Text style={{ fontSize: 11, fontWeight: "500", color: pal().textMuted }}>
-                macOS 交互增强
-              </Text>
-            </View>
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 15,
+                fontWeight: "700",
+                letterSpacing: -0.35,
+                color: pal().textPrimary,
+              }}
+            >
+              BetterMac
+            </Text>
           </View>
 
           <View

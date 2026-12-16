@@ -97,7 +97,7 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
           else
-            flags=()
+            flags=(--generate-notes)
             if [[ "$VERSION" == *-* ]]; then
               flags+=(--prerelease)
             fi
@@ -105,6 +105,5 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "BetterMac $VERSION" \
-              --generate-notes \
               "${flags[@]}"
           fi

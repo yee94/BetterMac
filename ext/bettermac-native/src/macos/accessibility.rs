@@ -531,6 +531,17 @@ impl AxWindow {
         }
     }
 
+    pub fn can_snap(&self) -> bool {
+        ["AXSize", "AXPosition"].iter().all(|name| {
+            let mut settable = 0;
+            let attr = CfStr::new(name);
+            unsafe {
+                AXUIElementIsAttributeSettable(self.window, attr.0, &mut settable) == kAXErrorSuccess
+                    && settable != 0
+            }
+        })
+    }
+
     pub fn position(&self) -> Option<Point2D> {
         unsafe {
             let attr = CfStr::new("AXPosition");

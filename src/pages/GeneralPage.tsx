@@ -64,18 +64,14 @@ function StatusChip(props: { label: string; tone: "success" | "warning" | "neutr
 }
 
 export function GeneralPage(props: GeneralPageProps) {
-  const pal = () => usePalette();
   const st = () => status();
 
   return (
     <View style={{ gap: 18 }}>
       {/* Spacious macOS native header */}
-      <PageHeader
-        title="通用与系统"
-        subtitle="启动项、菜单栏常驻、原生液态玻璃渲染状态与权限冲突诊断。"
-      />
+      <PageHeader title="通用与系统" />
 
-      <GlassCard title="应用行为">
+      <GlassCard icon="general" title="应用行为">
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="general-glass"
@@ -84,8 +80,8 @@ export function GeneralPage(props: GeneralPageProps) {
           />
 
           <SettingRow
+            icon="power"
             title="登录 macOS 时自动启动"
-            description="通过系统 SMAppService 注册登录项（打包为 .app 后生效）。"
             right={
               <GlassSwitch
                 checked={props.launchAtLogin}
@@ -96,36 +92,29 @@ export function GeneralPage(props: GeneralPageProps) {
           />
           <GlassDivider />
           <SettingRow
+            icon="dock"
             title="动态程序坞与菜单栏常驻"
-            description="打开设置窗口时自动在程序坞显示图标；关闭窗口后隐藏至右上角菜单栏低占用常驻，不占据 Dock 位置。"
             badge="动态 Dock"
           />
           <GlassDivider />
           <SettingRow
+            icon="sparkles"
             title="原生液态玻璃渲染"
-            description={
-              supportsLiquidGlass()
-                ? `已启用 macOS ${platform.version} 原生 NSGlassEffectView 材质与系统明暗色自适应。`
-                : "当前系统使用高斯模糊毛玻璃回退材质。"
-            }
-            badge={supportsLiquidGlass() ? "Liquid Glass" : "Blur"}
+            badge={supportsLiquidGlass() ? `Liquid Glass · macOS ${platform.version}` : "Blur"}
           />
         </View>
       </GlassCard>
 
       <GlassCard
+        icon="shield"
         title="权限与冲突检查"
-        subtitle="所有全局交互增强均以真实系统授权与事件钩子状态为准，未完成授权时不会标记为已生效。"
         headerRight={<GlassButton label="刷新状态" compact onPress={refreshStatus} />}
       >
         <View style={{ gap: 14 }}>
           <SettingRow
-            title="辅助功能权限（Accessibility）"
-            description={
-              st().accessibilityTrusted
-                ? "已获得 macOS 辅助功能授权，允许窗口任意拖移缩放与全局快捷键控制。"
-                : "尚未授权。请在系统设置 -> 隐私与安全性 -> 辅助功能中勾选 BetterMac。"
-            }
+            icon="accessibility"
+            iconTone={st().accessibilityTrusted ? "success" : "warning"}
+            title="辅助功能权限"
             right={
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <StatusChip
@@ -146,12 +135,9 @@ export function GeneralPage(props: GeneralPageProps) {
           />
           <GlassDivider />
           <SettingRow
-            title="输入监控权限（Input Monitoring）"
-            description={
-              st().inputMonitoringGranted
-                ? "已获得输入监控授权，全局键盘与外接鼠标侧键监听稳定可用。"
-                : "尚未授权。请在系统设置 -> 隐私与安全性 -> 输入监控中勾选 BetterMac，以保证全局按键监听稳定。"
-            }
+            icon="keyboard"
+            iconTone={st().inputMonitoringGranted ? "success" : "warning"}
+            title="输入监控权限"
             right={
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <StatusChip
@@ -172,16 +158,10 @@ export function GeneralPage(props: GeneralPageProps) {
           />
           <GlassDivider />
           <SettingRow
-            title="全局事件钩子（CGEventTap）"
-            description={
-              st().tapRunning
-                ? "CGEventTap 事件监听线程活跃运行中，所有已开启模块实时响应。"
-                : st().lastError
-                  ? `事件钩子未就绪：${st().lastError}`
-                  : st().accessibilityTrusted
-                    ? "辅助功能已授权，但事件钩子尚未激活；请点击刷新状态或在系统设置中重新勾选。"
-                    : "等待完成辅助功能授权后自动激活，在此之前所有增强模块均处于待授权状态。"
-            }
+            icon="activity"
+            iconTone={st().tapRunning ? "success" : "warning"}
+            title="全局事件钩子"
+            description={!st().tapRunning && st().lastError ? st().lastError! : undefined}
             right={
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <StatusChip
@@ -194,12 +174,10 @@ export function GeneralPage(props: GeneralPageProps) {
           />
           <GlassDivider />
           <SettingRow
+            icon="hand"
+            iconTone={st().systemDragGestureEnabled ? "warning" : "success"}
             title="系统原生窗口拖移手势"
-            description={
-              st().systemDragGestureEnabled
-                ? "已开启 NSWindowShouldDragOnGesture，建议关闭以免与 Ctrl + Cmd 冲突。"
-                : "未开启，与 BetterMac 的 Ctrl + Cmd 窗口操控无冲突。"
-            }
+            description={st().systemDragGestureEnabled ? "与 Ctrl + Cmd 冲突" : undefined}
             right={
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <StatusChip
@@ -215,29 +193,25 @@ export function GeneralPage(props: GeneralPageProps) {
         </View>
       </GlassCard>
 
-      <GlassCard title="重置与退出">
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={{ fontSize: 13.5, fontWeight: "500", color: pal().textPrimary }}>
-              恢复默认设置
-            </Text>
-            <Text style={{ fontSize: 12, color: pal().textSecondary }}>
-              将窗口操控、鼠标增强与快捷启动所有选项恢复为出厂推荐值。
-            </Text>
-          </View>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <GlassButton label="恢复默认" compact onPress={resetAllConfig} />
-            <GlassButton
-              label="退出 BetterMac"
-              variant="danger"
-              compact
-              onPress={() => {
-                BetterMacEngine.shutdown();
-                Application.quit();
-              }}
-            />
-          </View>
-        </View>
+      <GlassCard icon="rotateCcw" title="重置与退出">
+        <SettingRow
+          icon="rotateCcw"
+          title="恢复默认设置"
+          right={
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <GlassButton label="恢复默认" compact onPress={resetAllConfig} />
+              <GlassButton
+                label="退出 BetterMac"
+                variant="danger"
+                compact
+                onPress={() => {
+                  BetterMacEngine.shutdown();
+                  Application.quit();
+                }}
+              />
+            </View>
+          }
+        />
       </GlassCard>
     </View>
   );

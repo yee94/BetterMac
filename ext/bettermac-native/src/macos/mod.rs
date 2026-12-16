@@ -8,3 +8,4 @@ pub mod icons;
 pub mod pointer;
 mod right_gesture;
 mod resize_preview;
+mod snap;

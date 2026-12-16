@@ -30,7 +30,9 @@ import {
 import { GlassButton } from "../ui/GlassButton";
 import { GlassCard, GlassDivider } from "../ui/GlassCard";
 import { GlassSwitch } from "../ui/GlassSwitch";
+import { Icon, type IconName } from "../ui/Icon";
 import { BrandLogo, type ModuleRuntimeState } from "../ui/PageHeader";
+import { SettingIconBadge } from "../ui/SettingRow";
 
 export function OverviewPage() {
   const pal = () => usePalette();
@@ -156,9 +158,6 @@ export function OverviewPage() {
                   </Text>
                 </View>
               </View>
-              <Text style={{ fontSize: 13, lineHeight: 19.5, color: pal().textSecondary }}>
-                将窗口任意拖移缩放、外接鼠标 120Hz 平滑滚轮与空格快捷直达融为一体。
-              </Text>
             </View>
           </View>
 
@@ -195,19 +194,13 @@ export function OverviewPage() {
       {/* Permission truth banner (Accessibility + Input Monitoring + Tap status) */}
       <If when={needsPermissionCard()}>
         <GlassCard
+          icon="shield"
           title={
             !st().accessibilityTrusted
-              ? "完成系统授权后功能才会实际生效"
+              ? "需要系统授权"
               : !st().tapRunning
-                ? "全局事件钩子未就绪，功能暂未激活"
-                : "建议同时开启输入监控权限"
-          }
-          subtitle={
-            !st().accessibilityTrusted
-              ? "窗口操控、平滑滚轮与快捷启动均需 macOS 辅助功能与输入监控权限；未完成授权前，各模块将保持待授权状态。"
-              : !st().tapRunning
-                ? "已获得辅助功能信任，但底层 CGEventTap 尚未活跃。可刷新状态或在系统设置中重新勾选 BetterMac。"
-                : "辅助功能已授权，开启输入监控可确保全局按键与鼠标事件监听在所有场景下稳定触发。"
+                ? "全局事件钩子未就绪"
+                : "建议开启输入监控权限"
           }
           headerRight={
             <GlassButton label="刷新状态" compact onPress={refreshStatus} />
@@ -215,14 +208,8 @@ export function OverviewPage() {
         >
           <View style={{ gap: 12 }}>
             <PermissionRow
-              title="辅助功能权限（必需）"
-              detail={
-                st().accessibilityTrusted
-                  ? st().tapRunning
-                    ? "已授权，全局事件钩子运行正常。"
-                    : "已勾选信任，但事件钩子暂未启动，请尝试重新打开系统设置开关。"
-                  : "用于任意位置拖移缩放窗口、平滑外接鼠标滚轮与空格快捷启动。"
-              }
+              icon="accessibility"
+              title="辅助功能权限"
               granted={st().accessibilityTrusted && st().tapRunning}
               statusText={
                 st().accessibilityTrusted
@@ -236,12 +223,8 @@ export function OverviewPage() {
             />
             <GlassDivider />
             <PermissionRow
+              icon="keyboard"
               title="输入监控权限"
-              detail={
-                st().inputMonitoringGranted
-                  ? "已授权，全局键盘与外接鼠标输入监听已就绪。"
-                  : "用于稳定监听全局先导键与鼠标侧键输入，防止部分应用下事件丢失。"
-              }
               granted={st().inputMonitoringGranted}
               statusText={st().inputMonitoringGranted ? "已授权" : "待授权"}
               onRequest={requestInputMonitoringPermission}
@@ -254,8 +237,8 @@ export function OverviewPage() {
       {/* System drag gesture conflict notice */}
       <If when={st().systemDragGestureEnabled}>
         <GlassCard
-          title="检测到系统原生窗口拖移手势已开启"
-          subtitle="macOS 隐藏项 NSWindowShouldDragOnGesture 会占用 Ctrl + Cmd + 左键拖动，建议关闭以免冲突。"
+          icon="alert"
+          title="系统原生窗口拖移手势冲突"
           badge="建议关闭"
           badgeTone="warning"
           headerRight={
@@ -272,6 +255,7 @@ export function OverviewPage() {
       {/* Three Clean Liquid Glass Capability Cards with Reactive Flat SVGs */}
       <View style={{ flexDirection: "row", gap: 16 }}>
         <CapabilityTile
+          icon="window"
           title="窗口操控"
           summary={windowGestureSummary()}
           illustration="card-window"
@@ -289,6 +273,7 @@ export function OverviewPage() {
           onOpen={() => activeSection.set("window")}
         />
         <CapabilityTile
+          icon="mouse"
           title="鼠标增强"
           summary={mouseSummary()}
           illustration="card-mouse"
@@ -307,6 +292,7 @@ export function OverviewPage() {
           onOpen={() => activeSection.set("mouse")}
         />
         <CapabilityTile
+          icon="launcher"
           title="快捷启动"
           summary={launcherSummary()}
           illustration="card-launcher"
@@ -366,8 +352,9 @@ export function OverviewPage() {
 }
 
 function PermissionRow(props: {
+  icon: IconName;
   title: string;
-  detail: string;
+  detail?: string;
   granted: boolean;
   statusText: string;
   onRequest: () => void;
@@ -377,44 +364,49 @@ function PermissionRow(props: {
 
   return (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 14 }}>
-      <View style={{ flex: 1, gap: 3 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text style={{ fontSize: 13, fontWeight: "600", color: pal().textPrimary }}>
-            {props.title}
-          </Text>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 5,
-              paddingHorizontal: 8,
-              paddingVertical: 2,
-              borderRadius: 999,
-              backgroundColor: props.granted ? pal().successSoft : pal().warningSoft,
-            }}
-          >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 11, flex: 1 }}>
+        <SettingIconBadge icon={props.icon} tone={props.granted ? "success" : "warning"} />
+        <View style={{ flex: 1, gap: 3 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text style={{ fontSize: 13, fontWeight: "600", color: pal().textPrimary }}>
+              {props.title}
+            </Text>
             <View
               style={{
-                width: 5,
-                height: 5,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                paddingHorizontal: 8,
+                paddingVertical: 2,
                 borderRadius: 999,
-                backgroundColor: props.granted ? pal().success : pal().warning,
-              }}
-            />
-            <Text
-              style={{
-                fontSize: 10.5,
-                fontWeight: "600",
-                color: props.granted ? pal().success : pal().warning,
+                backgroundColor: props.granted ? pal().successSoft : pal().warningSoft,
               }}
             >
-              {props.statusText}
-            </Text>
+              <View
+                style={{
+                  width: 5,
+                  height: 5,
+                  borderRadius: 999,
+                  backgroundColor: props.granted ? pal().success : pal().warning,
+                }}
+              />
+              <Text
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: "600",
+                  color: props.granted ? pal().success : pal().warning,
+                }}
+              >
+                {props.statusText}
+              </Text>
+            </View>
           </View>
+          <If when={Boolean(props.detail)}>
+            <Text style={{ fontSize: 12, lineHeight: 17, color: pal().textSecondary }}>
+              {props.detail}
+            </Text>
+          </If>
         </View>
-        <Text style={{ fontSize: 12, lineHeight: 17, color: pal().textSecondary }}>
-          {props.detail}
-        </Text>
       </View>
 
       <If when={!props.granted}>
@@ -428,6 +420,7 @@ function PermissionRow(props: {
 }
 
 function CapabilityTile(props: {
+  icon: IconName;
   title: string;
   summary: string;
   illustration: IllustrationName;
@@ -492,6 +485,11 @@ function CapabilityTile(props: {
       <View style={{ padding: 16, gap: 11 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}>
+            <Icon
+              name={props.icon}
+              size={15}
+              color={props.runtimeState === "active" ? pal().accent : pal().textSecondary}
+            />
             <Text style={{ fontSize: 15.5, fontWeight: "600", letterSpacing: -0.2, color: pal().textPrimary }}>
               {props.title}
             </Text>

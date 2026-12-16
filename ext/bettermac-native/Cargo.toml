@@ -16,4 +16,5 @@ log = "0.4"
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos = { version = "0.9.0", default-features = false }
 objc2 = "0.6.5"
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CALayer", "CAGradientLayer", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSSwitch", "NSSegmentedControl", "NSAccessibilityProtocols", "NSSlider", "NSPopUpButton", "NSButton", "NSTextField", "NSLayoutConstraint", "NSCursor", "NSBox", "NSPanel", "NSWindow", "NSScreen", "NSGraphics"] }

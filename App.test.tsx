@@ -74,6 +74,19 @@ test("previews resizing from the middle of the window on macOS", async () => {
   await app.waitFor("↘ 右下角");
 });
 
+test("shows the snap preview before the window fills its target", async () => {
+  const app = await open("./App.tsx", {
+    modules: mockModules(true),
+    width: 1060,
+    height: 1500,
+  });
+  await app.press("窗口操控");
+  await app.waitFor("拖到边缘");
+  await app.waitFor("预览位置");
+  await app.waitFor("松手吸附");
+  expect(app.count("智能吸附")).toBe(1);
+});
+
 test("navigates across all sections including multi-level quick launcher groups", async () => {
   const app = await open("./App.tsx", {
     modules: mockModules(true),
@@ -88,6 +101,7 @@ test("navigates across all sections including multi-level quick launcher groups"
 
   await app.press("配置移动与缩放");
   await app.waitFor("触发方式与任意位置拖移");
+  await app.waitFor("智能吸附");
   await app.waitFor("调整窗口大小");
   await app.press("按键直接滑动（免点击）");
   await app.waitFor("移动时按住 Shift 调整大小，松开 Shift 继续移动。");

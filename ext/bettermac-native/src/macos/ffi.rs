@@ -179,6 +179,7 @@ unsafe extern "C" {
     pub fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
     pub fn CGEventCreateCopy(event: CGEventRef) -> CGEventRef;
     pub fn CGEventSetType(event: CGEventRef, kind: CGEventType);
+    pub fn CGEventSetLocation(event: CGEventRef, location: CGPoint);
     pub fn CGEventTapPostEvent(proxy: CGEventTapProxy, event: CGEventRef);
     pub fn CGEventGetFlags(event: CGEventRef) -> CGEventFlags;
     pub fn CGEventSetFlags(event: CGEventRef, flags: CGEventFlags);
@@ -211,6 +212,7 @@ unsafe extern "C" {
     pub fn AXUIElementCreateSystemWide() -> AXUIElementRef;
     pub fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
     pub fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
+    pub fn AXUIElementIsAttributeSettable(element: AXUIElementRef, attr: CFStringRef, settable: *mut Boolean) -> AXError;
     pub fn AXUIElementCopyElementAtPosition(
         application: AXUIElementRef,
         x: f32,

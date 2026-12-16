@@ -1,6 +1,6 @@
 {
   "name": "bettermac",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "BetterMac — Native macOS Liquid Glass utility built with NSH (TSX + Rust)",

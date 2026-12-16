@@ -8,6 +8,7 @@ export type IllustrationName =
   | "card-mouse"
   | "card-launcher"
   | "window-drag"
+  | "window-snap"
   | "window-resize"
   | "window-polish"
   | "mouse-scroll"
@@ -22,6 +23,7 @@ export interface IllustrationState {
   // Window control options
   triggerMode?: "drag" | "hover";
   moveEnabled?: boolean;
+  snapEnabled?: boolean;
   resizeEnabled?: boolean;
   moveModifiers?: { ctrl: boolean; cmd: boolean; opt: boolean; shift: boolean };
   resizeModifiers?: { ctrl: boolean; cmd: boolean; opt: boolean; shift: boolean };
@@ -579,6 +581,8 @@ function stateCacheKey(name: IllustrationName, dark: boolean, s: IllustrationSta
       return `${name}:${d}:${r}:${s.leaderKey ?? "space"}:${s.hasGroups === false ? 0 : 1}`;
     case "window-drag":
       return `${name}:${d}:${r}:${s.triggerMode ?? "drag"}:${s.moveEnabled === false ? 0 : 1}:${modsKey(s.moveModifiers)}`;
+    case "window-snap":
+      return `${name}:${d}`;
     case "window-resize":
       return `${name}:${d}:${r}:${s.triggerMode ?? "drag"}:${s.resizeEnabled === false ? 0 : 1}:${modsKey(s.resizeModifiers)}`;
     case "window-polish":
@@ -795,6 +799,18 @@ function buildArt(name: IllustrationName, dark: boolean, s: IllustrationState): 
           <path d="M506 49 L512 53.5 L505.5 56" stroke="${actColor}" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" opacity="${enabled ? 0.85 : 0.35}"/>`,
         ),
       };
+    }
+
+    case "window-snap": {
+      const w = 560;
+      const h = 124;
+      return { w, h, uri: svgDoc(w, h, `
+        <rect x="236" y="5" width="284" height="114" rx="14" fill="${p.fillMuted}" stroke="${p.line}" stroke-width="1.3"/>
+        <path d="M378 11 V113" stroke="${p.line}" stroke-dasharray="3 4"/>
+        <path d="M209 20 V104" stroke="${p.lineSoft}"/>
+        ${flatMouse(p, 30, 36, 32, 52, {highlightButton: "left", highlightColor: p.accent, highlightFill: p.accentFill})}
+        <path d="M170 62 H192 M187 57 L192 62 L187 67" stroke="${p.inkSoft}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+      `) };
     }
 
     case "window-resize": {
@@ -1253,10 +1269,29 @@ function getArtwork(name: IllustrationName, dark: boolean, state: IllustrationSt
   return hit;
 }
 
+const snapOverlay = svgDoc(136, 108, `
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="0.15" y2="1">
+      <stop stop-color="#98e5ff" stop-opacity=".46"/><stop offset=".48" stop-color="#499fff" stop-opacity=".08"/><stop offset="1" stop-color="#578dff" stop-opacity=".32"/>
+    </linearGradient>
+    <linearGradient id="lens" x1="0" y1="0" x2="0.2" y2="1">
+      <stop stop-color="#88e0ff"/><stop offset=".5" stop-color="#178aff"/><stop offset="1" stop-color="#344ac6"/>
+    </linearGradient>
+    <radialGradient id="halo"><stop stop-color="#69c5ff" stop-opacity=".8"/><stop offset="1" stop-color="#448bff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect x="3" y="3" width="130" height="102" rx="13" stroke="#5abaff" stroke-opacity=".22" stroke-width="5"/>
+  <rect x="3" y="3" width="130" height="102" rx="13" fill="url(#glass)" stroke="#a8deff" stroke-width="1.4"/>
+  <circle cx="68" cy="54" r="33" fill="url(#halo)"/>
+  <circle cx="68" cy="54" r="21" fill="url(#glass)" stroke="white" stroke-opacity=".68"/>
+  <circle cx="68" cy="54" r="17" fill="url(#lens)" stroke="white" stroke-opacity=".92"/>
+  <rect x="59" y="48" width="18" height="12" rx="2.5" stroke="white" stroke-width="1.2"/>
+  <rect x="69" y="50" width="6" height="8" rx="1.2" fill="white"/>
+`);
+
 /**
  * Understated flat editorial guide diagram with live option reactivity
  * and native GPU-composited micro-motion overlays.
- * Strictly flat — no drop shadows, no 3D bevels, no glowing orbs.
+ * The snap preview mirrors the translucent system overlay.
  */
 export function FeatureIllustration(props: FeatureIllustrationProps) {
   const st = () => props.state ?? {};
@@ -1281,6 +1316,7 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
       return 600;
     }
     if (name === "window-drag") return 1150;
+    if (name === "window-snap") return 900;
     if (name === "window-polish") return 1050;
     if (name === "mouse-pointer") return 720;
     if (name === "launcher-tap-hold-timeline") return 1150;
@@ -1359,6 +1395,44 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
             objectFit: "fill",
           }}
         />
+
+        <If when={props.name === "window-snap"}>
+          {() => {
+            const s = () => stage().scale;
+            const phase = () => tick() % 5;
+            const preview = () => phase() === 2;
+            const placed = () => phase() >= 3;
+            const atEdge = () => phase() === 1 || preview();
+            const caption = () => placed() ? "松手吸附" : preview() ? "预览位置" : "拖到边缘";
+            const windowArt = () => svgDoc(108, 74, flatWindow(pal(), 1, 1, 106, 72, { accent: true, radius: 9 }));
+            const pointer = svgDoc(18, 22, `<path d="M2 2 L15 13 L9 13 L12 19 L9 20 L6 14 L2 18 Z" fill="#162338" stroke="white" stroke-width="1.4" stroke-linejoin="round"/>`);
+            return (
+              <View style={{ position: "absolute", width: "100%", height: "100%", pointerEvents: "none", opacity: st().snapEnabled === false ? 0.5 : 1 }}>
+                <Text style={{ position: "absolute", left: 85 * s(), top: 52 * s(), color: pal().ink, fontWeight: "600", fontSize: 14 * s() }}>{caption()}</Text>
+                <Image src={windowArt()} style={{
+                  position: "absolute", left: 0, top: 0, width: 108 * s(), height: 74 * s(), objectFit: "fill",
+                  transformOrigin: "0% 0%", transform: [
+                    { translateX: (placed() ? 381 : atEdge() ? 408 : 274) * s() },
+                    { translateY: (placed() ? 8 : atEdge() ? 30 : 24) * s() },
+                    { scaleX: placed() ? 136 / 108 : 1 }, { scaleY: placed() ? 108 / 74 : 1 },
+                  ], transitionProperty: "transform", transitionDuration: placed() ? 340 : 690,
+                  transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+                }} />
+                <Image src={snapOverlay} style={{
+                  position: "absolute", left: 381 * s(), top: 8 * s(), width: 136 * s(), height: 108 * s(),
+                  opacity: preview() ? 1 : 0, transform: [{ scale: preview() ? 1 : 0.91 }],
+                  transitionProperty: "opacity, transform", transitionDuration: 200,
+                }} />
+                <Image src={pointer} style={{
+                  position: "absolute", left: 0, top: 0, width: 18 * s(), height: 22 * s(),
+                  transform: [{ translateX: (phase() === 0 ? 372 : 506) * s() }, { translateY: (phase() === 0 ? 30 : 36) * s() }],
+                  opacity: placed() ? 0 : 1, transitionProperty: "opacity, transform", transitionDuration: placed() ? 150 : 690,
+                  transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+                }} />
+              </View>
+            );
+          }}
+        </If>
 
         {/* 1. window-drag: smooth native flat window drag vs touchless hover glide */}
         <If when={props.name === "window-drag" && st().moveEnabled !== false}>

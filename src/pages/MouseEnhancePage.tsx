@@ -41,7 +41,6 @@ export function MouseEnhancePage() {
       {/* Spacious macOS native header */}
       <PageHeader
         title="鼠标增强"
-        subtitle="独立控制外接鼠标滚轮、120Hz 物理平滑滚动、指针加速与侧键，完全不干扰触控板原生体验。"
         toggle={{
           checked: m().enabled,
           disabled: !config().masterEnabled,
@@ -58,15 +57,11 @@ export function MouseEnhancePage() {
       {/* Permission truth notice when enabled but engine is not yet authorized/active */}
       <If when={runtimeState() === "needsAuth"}>
         <GlassCard
+          icon="shield"
           title={
             st().accessibilityTrusted
-              ? "全局事件钩子未就绪，鼠标增强暂未生效"
-              : "鼠标增强待授权，当前尚未生效"
-          }
-          subtitle={
-            st().accessibilityTrusted
-              ? "已保存滚轮、指针与侧键设置，但全局事件钩子尚未活跃，请前往系统设置重新确认辅助功能授权。"
-              : "已保存滚轮、指针与侧键设置，但拦截外接鼠标滚轮与侧键依赖 macOS 辅助功能权限，授权完成后将立即生效。"
+              ? "全局事件钩子未就绪"
+              : "需要辅助功能授权"
           }
           badge="待授权"
           badgeTone="warning"
@@ -85,7 +80,7 @@ export function MouseEnhancePage() {
       </If>
 
       {/* Scrolling card with 120Hz interpolation guide */}
-      <GlassCard title="滚轮方向与平滑滚动" subtitle="自动识别离散滚轮，触控板与妙控鼠标保持系统原生。">
+      <GlassCard icon="scrollVertical" title="滚轮方向与平滑滚动">
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="mouse-scroll"
@@ -104,8 +99,8 @@ export function MouseEnhancePage() {
           />
 
           <SettingRow
+            icon="scrollVertical"
             title="垂直滚轮独立反向"
-            description="触控板保持自然滚动的同时，让鼠标滚轮按传统直觉方向滚动。"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
@@ -118,8 +113,8 @@ export function MouseEnhancePage() {
           />
           <GlassDivider />
           <SettingRow
+            icon="scrollHorizontal"
             title="水平滚轮独立反向"
-            description="反转外接鼠标横向滚轮或拇指滚轮方向。"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
@@ -132,8 +127,8 @@ export function MouseEnhancePage() {
           />
           <GlassDivider />
           <SettingRow
+            icon="bolt"
             title="120Hz 物理惯性平滑滚动"
-            description="将刻度滚轮重塑为像素级平滑缓动，支持连滚惯性加速与即时反向刹停。"
             badge="120Hz"
             disabled={moduleDisabled()}
             right={
@@ -200,8 +195,8 @@ export function MouseEnhancePage() {
 
           <GlassDivider />
           <SettingRow
+            icon="scrollHorizontal"
             title="Shift + 滚轮横向滚动"
-            description="按住 Shift 转动垂直滚轮即可左右平滑浏览表格与宽页面。"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
@@ -214,8 +209,9 @@ export function MouseEnhancePage() {
           />
           <GlassDivider />
           <SettingRow
+            icon="crosshair"
             title="Option + 滚轮精细慢滚"
-            description="按住 Option 滚动时自动降至 35% 步距，方便逐行精细定位。"
+            badge="35%"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
@@ -230,7 +226,7 @@ export function MouseEnhancePage() {
       </GlassCard>
 
       {/* Pointer & micro-switch with curve + debounce illustration */}
-      <GlassCard title="指针曲线与微动保护">
+      <GlassCard icon="gauge" title="指针曲线与微动保护">
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="mouse-pointer"
@@ -245,8 +241,8 @@ export function MouseEnhancePage() {
           />
 
           <SettingRow
+            icon="gauge"
             title="禁用鼠标指针加速度"
-            description="通过 IOKit 移除 macOS 非线性指针加速曲线，获得 1:1 线性跟手定位；关闭或退出时自动还原系统原值。"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
@@ -274,8 +270,8 @@ export function MouseEnhancePage() {
           <GlassDivider />
 
           <SettingRow
+            icon="shield"
             title="防微动双击消抖"
-            description="过滤老化鼠标按键在极短时间内产生的硬件误双击，同时自动屏蔽成对抬起事件。"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
@@ -305,8 +301,9 @@ export function MouseEnhancePage() {
         </View>
       </GlassCard>
 
-      <GlassCard title="Control + 右键手势" subtitle="按住 Control 和右键滑动，拖回起点可取消。系统不支持连续手势时，松开右键触发对应快捷键。">
+      <GlassCard icon="gesture" title="Control + 右键手势">
         <SettingRow
+          icon="gesture"
           title="四向滑动"
           description="↑ 调度中心　↓ 当前应用窗口　← 下一个桌面　→ 上一个桌面"
           disabled={moduleDisabled()}
@@ -322,7 +319,7 @@ export function MouseEnhancePage() {
       </GlassCard>
 
       {/* Button mapping with side-button diagram */}
-      <GlassCard title="鼠标按键映射" subtitle="为侧键与中键绑定常用系统与导航动作。">
+      <GlassCard icon="mouse" title="鼠标按键映射">
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="mouse-buttons"
@@ -336,8 +333,8 @@ export function MouseEnhancePage() {
           />
 
           <SettingRow
+            icon="arrowBack"
             title="侧键 4（后退键）"
-            description="拇指靠后侧键，推荐绑定浏览器与编辑器通用后退。"
             disabled={moduleDisabled()}
             right={
               <GlassSelect
@@ -351,8 +348,8 @@ export function MouseEnhancePage() {
           />
           <GlassDivider />
           <SettingRow
+            icon="arrowForward"
             title="侧键 5（前进键）"
-            description="拇指靠前侧键，推荐绑定通用前进或桌面空间切换。"
             disabled={moduleDisabled()}
             right={
               <GlassSelect
@@ -366,8 +363,8 @@ export function MouseEnhancePage() {
           />
           <GlassDivider />
           <SettingRow
+            icon="mouseMiddle"
             title="中键（滚轮按下）"
-            description="滚轮点击动作，可设为调度中心或保持系统默认。"
             disabled={moduleDisabled()}
             right={
               <GlassSelect

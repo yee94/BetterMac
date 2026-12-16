@@ -80,6 +80,7 @@ impl WindowGesture {
 
 #[derive(Default)]
 struct TapLocalState {
+    snap: super::snap::SnapDrag,
     window_session: Option<ActiveWindowSession>,
     /// Set when user presses Esc to cancel a Hover window session; cleared once modifiers are released.
     hover_cancelled: bool,
@@ -479,6 +480,7 @@ impl BetterMacRuntime {
             self.window_needs_lock.store(false, Ordering::Release);
             self.window_queue.clear_pending();
             if let Ok(mut local) = self.tap_state.lock() {
+                local.snap.cancel();
                 if let Some(session) = local.window_session.take() {
                     self.window_queue.retire_window(session.window);
                 }
@@ -575,6 +577,7 @@ impl BetterMacRuntime {
         self.remapped_swallowed_count.store(0, Ordering::SeqCst);
         self.window_queue.clear_pending();
         if let Ok(mut local) = self.tap_state.lock() {
+            local.snap.cancel();
             if let Some(session) = local.window_session.take() {
                 self.window_queue.retire_window(session.window);
             }
@@ -881,6 +884,7 @@ impl BetterMacRuntime {
         {
             if let Ok(mut local) = self.tap_state.lock() {
                 self.end_window_session(&mut local);
+                local.snap.cancel();
                 local.hover_cancelled = false;
                 local.right_gesture.cancel();
             }
@@ -912,7 +916,7 @@ impl BetterMacRuntime {
             // Keyboard hot path: guaranteed sub-microsecond pass-through for normal typing.
             kCGEventKeyDown | kCGEventKeyUp => {
                 if cfg.window.enabled && self.window_session_active.load(Ordering::Relaxed) {
-                    if self.handle_window_event(&cfg, event_type, event) {
+                    if self.handle_window_event(&cfg, proxy, event_type, event) {
                         return ptr::null_mut();
                     }
                 }
@@ -929,7 +933,7 @@ impl BetterMacRuntime {
                     && (cfg.window.trigger_mode == WindowTriggerMode::Hover
                         || self.window_needs_lock.load(Ordering::Relaxed))
                 {
-                    if self.handle_window_event(&cfg, event_type, event) {
+                    if self.handle_window_event(&cfg, proxy, event_type, event) {
                         return ptr::null_mut();
                     }
                 }
@@ -947,7 +951,7 @@ impl BetterMacRuntime {
 
         // 1. Window Control Engine (Move & Resize)
         if cfg.window.enabled {
-            if self.handle_window_event(&cfg, event_type, event) {
+            if self.handle_window_event(&cfg, proxy, event_type, event) {
                 return ptr::null_mut();
             }
         }
@@ -1229,12 +1233,13 @@ impl BetterMacRuntime {
     fn handle_window_event(
         &self,
         cfg: &EngineConfig,
+        proxy: CGEventTapProxy,
         event_type: CGEventType,
         event: CGEventRef,
     ) -> bool {
-        // Lock-free fast path for high-frequency mouse moves, normal text-selection drags,
-        // clicks, and modifier changes when no window session is active.
-        if !self.window_needs_lock.load(Ordering::Acquire) {
+        let watch_drag = cfg.window.snap_enabled && matches!(event_type,
+            kCGEventLeftMouseDown | kCGEventLeftMouseDragged | kCGEventLeftMouseUp);
+        if !watch_drag && !self.window_needs_lock.load(Ordering::Acquire) {
             let flags = unsafe { CGEventGetFlags(event) };
             if !window_event_may_activate(&cfg.window, event_type, flags) {
                 return false;
@@ -1244,14 +1249,43 @@ impl BetterMacRuntime {
         let Ok(mut local) = self.tap_state.lock() else {
             return false;
         };
+        let moving = local.window_session.as_ref().is_some_and(|s| s.gesture.kind == WindowOpKind::Move);
         let consumed = self.handle_window_event_locked(cfg, event_type, event, &mut local);
+        if cfg.window.snap_enabled {
+            let loc = unsafe { CGEventGetLocation(event) };
+            let p = Point2D { x: loc.x, y: loc.y };
+            let state = &mut *local;
+            let session = state.window_session.as_ref();
+            if event_type == kCGEventKeyDown && unsafe { CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) } == 53 {
+                if moving { state.snap.cancel(); } else { state.snap.escape(); }
+            } else if session.is_some_and(|s| matches!(s.gesture.kind, WindowOpKind::Resize(_))) {
+                state.snap.cancel();
+            } else if moving && session.is_none() {
+                state.snap.finish(p);
+            } else if let Some(s) = session {
+                if matches!(event_type,kCGEventMouseMoved | kCGEventLeftMouseDragged) {
+                    state.snap.motion(p,Some(&s.window),&cfg.window);
+                }
+            } else {
+                match event_type {
+                    kCGEventLeftMouseDown if !consumed => state.snap.press(p),
+                    kCGEventLeftMouseDragged if !consumed => state.snap.motion(p,None,&cfg.window),
+                    kCGEventLeftMouseUp => state.snap.finish_native(p, proxy, event),
+                    _ => {}
+                }
+            }
+        }
         self.window_session_active.store(
-            local.window_session.is_some() || local.swallow_esc_up,
+            local.window_session.is_some() || local.swallow_esc_up || local.snap.active(),
             Ordering::Release,
         );
         self.window_needs_lock
-            .store(local.needs_window_lock(), Ordering::Release);
+            .store(local.needs_window_lock() || local.snap.active(), Ordering::Release);
         consumed
+    }
+
+    pub(super) fn snap_window(&self, window: Arc<AxWindow>, op: WindowFrameOp) {
+        self.window_queue.enqueue_frame(window, op);
     }
 
     #[inline]

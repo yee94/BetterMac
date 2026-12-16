@@ -2,6 +2,7 @@ import { signal, Text, View } from "nsh";
 import { refreshRunningApps, runningApps, toggleExcludedApp } from "../state/store";
 import { animateSectionLayout, usePalette } from "../theme/tokens";
 import { GlassButton } from "./GlassButton";
+import { SettingIconBadge } from "./SettingRow";
 
 export interface AppExclusionPanelProps {
   scope: "window" | "mouse" | "launcher";
@@ -25,16 +26,14 @@ export function AppExclusionPanel(props: AppExclusionPanelProps) {
   return (
     <View style={{ gap: 12, opacity: props.disabled ? 0.45 : 1 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <View style={{ flex: 1, gap: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 11, flex: 1 }}>
+          <SettingIconBadge icon="ban" />
           <Text style={{ fontSize: 13.5, fontWeight: "500", color: pal().textPrimary }}>
             排除应用
           </Text>
-          <Text style={{ fontSize: 12, color: pal().textSecondary }}>
-            名单内的应用将完全直通系统原始输入，不触发此模块拦截。
-          </Text>
         </View>
         <GlassButton
-          label={pickerOpen() ? "收起应用列表" : "从运行中应用添加"}
+          label={pickerOpen() ? "收起" : "添加应用"}
           compact
           disabled={props.disabled}
           onPress={togglePicker}
@@ -45,7 +44,7 @@ export function AppExclusionPanel(props: AppExclusionPanelProps) {
         when={props.excludedApps.length > 0}
         else={
           <Text style={{ fontSize: 12, color: pal().textMuted }}>
-            当前没有排除的应用，对所有桌面窗口生效。
+            暂无排除应用
           </Text>
         }
       >
@@ -77,7 +76,7 @@ export function AppExclusionPanel(props: AppExclusionPanelProps) {
         >
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
             <Text style={{ fontSize: 12, fontWeight: "600", color: pal().textSecondary }}>
-              正在运行的桌面应用（点击切换排除状态）
+              运行中的应用
             </Text>
             <GlassButton label="刷新" compact variant="subtle" onPress={refreshRunningApps} />
           </View>

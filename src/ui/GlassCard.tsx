@@ -1,7 +1,9 @@
 import { type JSX, Text, View, type ViewStyle } from "nsh";
 import { liquidGlassSurface, usePalette } from "../theme/tokens";
+import { Icon, type IconName } from "./Icon";
 
 export interface GlassCardProps {
+  icon?: IconName;
   title?: string;
   subtitle?: string;
   badge?: string;
@@ -44,6 +46,13 @@ export function GlassCard(props: GlassCardProps) {
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
           <View style={{ flex: 1, gap: 4 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <If when={Boolean(props.icon)}>
+                <Icon
+                  name={props.icon!}
+                  size={15.5}
+                  color={props.badgeTone === "warning" ? pal().warning : pal().textSecondary}
+                />
+              </If>
               <If when={Boolean(props.title)}>
                 <Text
                   style={{

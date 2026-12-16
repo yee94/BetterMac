@@ -62,6 +62,8 @@ pub enum WindowTriggerMode {
 #[serde(rename_all = "camelCase")]
 pub struct WindowConfig {
     pub enabled: bool,
+    #[serde(default = "snap_default")]
+    pub snap_enabled: bool,
     pub move_enabled: bool,
     pub resize_enabled: bool,
     pub trigger_mode: WindowTriggerMode,
@@ -74,10 +76,15 @@ pub struct WindowConfig {
     pub excluded_apps: Vec<String>,
 }
 
+fn snap_default() -> bool {
+    true
+}
+
 impl Default for WindowConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            snap_enabled: snap_default(),
             move_enabled: true,
             resize_enabled: true,
             trigger_mode: WindowTriggerMode::Drag,
