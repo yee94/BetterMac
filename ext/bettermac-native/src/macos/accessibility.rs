@@ -40,6 +40,23 @@ pub fn open_accessibility_settings() {
         .spawn();
 }
 
+/// Check whether this process currently holds macOS Input Monitoring permission.
+pub fn is_input_monitoring_granted() -> bool {
+    unsafe { CGPreflightListenEventAccess() }
+}
+
+/// Request macOS Input Monitoring permission (registers the app in System Settings -> Input Monitoring).
+pub fn request_input_monitoring() -> bool {
+    unsafe { CGRequestListenEventAccess() }
+}
+
+/// Open System Settings directly to Privacy & Security -> Input Monitoring.
+pub fn open_input_monitoring_settings() {
+    let _ = Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
+        .spawn();
+}
+
 /// Check macOS built-in `NSWindowShouldDragOnGesture` preference (which conflicts with Ctrl+Cmd drag).
 pub fn get_system_drag_gesture() -> bool {
     let output = Command::new("defaults")
@@ -66,6 +83,7 @@ pub fn set_system_drag_gesture(enabled: bool) -> bool {
 
 /// Resolve bundle identifier for a given process ID via `NSRunningApplication`.
 pub fn bundle_id_for_pid(pid: i32) -> Option<String> {
+    let _pool = AutoreleasePool::new();
     unsafe {
         let cls = objc_getClass(c"NSRunningApplication".as_ptr());
         if cls.is_null() {
@@ -84,6 +102,7 @@ pub fn bundle_id_for_pid(pid: i32) -> Option<String> {
 
 /// Activate the owning application for a PID so the moved/resized window comes to front.
 pub fn activate_pid(pid: i32) {
+    let _pool = AutoreleasePool::new();
     unsafe {
         let cls = objc_getClass(c"NSRunningApplication".as_ptr());
         if cls.is_null() {
@@ -106,6 +125,7 @@ pub fn activate_pid(pid: i32) {
 
 /// Return currently running regular GUI applications (sorted by name, deduplicated by bundle ID).
 pub fn get_running_apps() -> Vec<RunningAppInfo> {
+    let _pool = AutoreleasePool::new();
     let mut apps = BTreeMap::<String, String>::new();
     unsafe {
         let ws_cls = objc_getClass(c"NSWorkspace".as_ptr());
@@ -167,6 +187,7 @@ pub fn get_running_apps() -> Vec<RunningAppInfo> {
 
 /// Return the bundle identifier of the currently frontmost active macOS application.
 pub fn frontmost_bundle_id() -> Option<String> {
+    let _pool = AutoreleasePool::new();
     unsafe {
         let ws_cls = objc_getClass(c"NSWorkspace".as_ptr());
         if ws_cls.is_null() {
@@ -191,6 +212,7 @@ pub fn frontmost_bundle_id() -> Option<String> {
 /// Hide the frontmost application if its bundle ID matches `target_bundle_id`.
 /// Returns `true` if the app was frontmost and hidden.
 pub fn hide_if_frontmost(target_bundle_id: &str) -> bool {
+    let _pool = AutoreleasePool::new();
     unsafe {
         let ws_cls = objc_getClass(c"NSWorkspace".as_ptr());
         if ws_cls.is_null() {
@@ -229,14 +251,14 @@ pub fn get_installed_apps() -> Vec<RunningAppInfo> {
         map.entry(running.bundle_id).or_insert(running.name);
     }
 
-    let dirs = [
+    let mut dirs = vec![
         std::path::PathBuf::from("/Applications"),
         std::path::PathBuf::from("/System/Applications"),
         std::path::PathBuf::from("/System/Applications/Utilities"),
-        std::env::var_os("HOME")
-            .map(|h| std::path::PathBuf::from(h).join("Applications"))
-            .unwrap_or_default(),
     ];
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(std::path::PathBuf::from(home).join("Applications"));
+    }
 
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -250,7 +272,8 @@ pub fn get_installed_apps() -> Vec<RunningAppInfo> {
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            let bundle_id = read_app_bundle_id(&path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+            let bundle_id =
+                read_app_bundle_id(&path).unwrap_or_else(|| path.to_string_lossy().into_owned());
             if bundle_id == "com.yee.bettermac" {
                 continue;
             }
@@ -266,7 +289,7 @@ pub fn get_installed_apps() -> Vec<RunningAppInfo> {
     list
 }
 
-fn read_app_bundle_id(app_path: &std::path::Path) -> Option<String> {
+pub fn read_app_bundle_id(app_path: &std::path::Path) -> Option<String> {
     let plist_path = app_path.join("Contents/Info.plist");
     let out = Command::new("/usr/libexec/PlistBuddy")
         .args(["-c", "Print :CFBundleIdentifier"])
@@ -374,7 +397,11 @@ impl AxWindow {
                 return None;
             }
             let mut pt = CGPoint::default();
-            let ok = AXValueGetValue(val as AXValueRef, kAXValueCGPointType, &mut pt as *mut _ as *mut c_void) != 0;
+            let ok = AXValueGetValue(
+                val as AXValueRef,
+                kAXValueCGPointType,
+                &mut pt as *mut _ as *mut c_void,
+            ) != 0;
             CFRelease(val);
             ok.then_some(Point2D { x: pt.x, y: pt.y })
         }
@@ -390,7 +417,11 @@ impl AxWindow {
                 return None;
             }
             let mut sz = CGSize::default();
-            let ok = AXValueGetValue(val as AXValueRef, kAXValueCGSizeType, &mut sz as *mut _ as *mut c_void) != 0;
+            let ok = AXValueGetValue(
+                val as AXValueRef,
+                kAXValueCGSizeType,
+                &mut sz as *mut _ as *mut c_void,
+            ) != 0;
             CFRelease(val);
             ok.then_some(Size2D {
                 width: sz.width,
@@ -521,5 +552,30 @@ unsafe fn find_enclosing_window(start: AXUIElementRef) -> Option<AXUIElementRef>
         }
         CFRelease(current as CFTypeRef);
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_preflight_apis_execute_cleanly() {
+        // Real macOS API calls should return deterministic booleans without crashing.
+        let _ax = is_trusted();
+        let _im = is_input_monitoring_granted();
+        let _drag = get_system_drag_gesture();
+    }
+
+    #[test]
+    fn installed_apps_catalog_includes_system_apps() {
+        let apps = get_installed_apps();
+        assert!(!apps.is_empty(), "macOS should report installed apps");
+        assert!(
+            apps.iter()
+                .any(|a| a.bundle_id.eq_ignore_ascii_case("com.apple.Safari")
+                    || a.bundle_id.eq_ignore_ascii_case("com.apple.Terminal")),
+            "expected Safari or Terminal in installed apps catalog"
+        );
     }
 }

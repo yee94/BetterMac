@@ -83,6 +83,15 @@ impl PointerController {
     pub fn is_overridden(&self) -> bool {
         self.overridden.lock().map(|g| *g).unwrap_or(false)
     }
+
+    /// Read current IOKit mouse acceleration without mutating system state (useful for diagnostics).
+    #[cfg(test)]
+    pub fn read_system_accel() -> Option<f64> {
+        let conn = open_hid_system()?;
+        let val = get_mouse_accel(conn);
+        unsafe { IOServiceClose(conn) };
+        val
+    }
 }
 
 fn open_hid_system() -> Option<io_connect_t> {
@@ -121,4 +130,32 @@ fn get_mouse_accel(conn: io_connect_t) -> Option<f64> {
 fn set_mouse_accel(conn: io_connect_t, val: f64) -> bool {
     let key = CfStr::new(HID_MOUSE_ACCEL_KEY);
     unsafe { IOHIDSetAccelerationWithKey(conn, key.0, val) == 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_real_macos_iokit_mouse_acceleration_without_mutation() {
+        let accel = PointerController::read_system_accel();
+        assert!(
+            accel.is_some(),
+            "IOHIDSystem should expose HIDMouseAcceleration on macOS"
+        );
+        let v = accel.unwrap();
+        assert!(
+            v.is_finite() && (-2.0..=10.0).contains(&v),
+            "unexpected HIDMouseAcceleration value: {v}"
+        );
+    }
+
+    #[test]
+    fn disabled_pointer_controller_does_not_override_system() {
+        let ctrl = PointerController::default();
+        assert!(!ctrl.apply(false, true, 1.5));
+        assert!(!ctrl.is_overridden());
+        assert!(!ctrl.apply(true, false, 1.0));
+        assert!(!ctrl.is_overridden());
+    }
 }

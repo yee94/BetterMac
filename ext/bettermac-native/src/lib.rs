@@ -1,8 +1,9 @@
 //! Native macOS engine for BetterMac:
-//! - Window Control Engine (BetterTouchTool / Swift Shift parity: modifier + drag/hover move & quadrant resize)
-//! - Mouse Enhancement Engine (BetterMouse / LinearMouse / Mos parity: independent scroll reverse,
-//!   120Hz physics smooth scroll, IOKit pointer acceleration control, button remapping & micro-switch debouncing)
-//! - SpaceLauncher Engine (Tap-Hold Space / Leader-Key quick launcher with Kanata-grade rollover & typing-cooldown protection)
+//! - Window Control Engine (modifier + drag/hover move & 9-quadrant / bottom-right resize)
+//! - Mouse Enhancement Engine (independent discrete wheel direction, 120Hz physics smooth scroll,
+//!   IOKit pointer acceleration control, auxiliary button remapping & micro-switch debouncing)
+//! - Quick-Launcher Engine (Tap-Hold Leader-Key quick launcher with rollover protection,
+//!   typing-cooldown guard, and multi-level shortcut groups)
 
 mod config;
 mod debounce;
@@ -50,7 +51,7 @@ impl BetterMacEngine {
         serde_json::to_string(&status).unwrap_or_else(|_| "{}".to_owned())
     }
 
-    /// Ultra-lightweight poll for SpaceLauncher floating HUD visibility & recent trigger feedback.
+    /// Ultra-lightweight poll for quick-launcher floating HUD visibility, group stack & trigger feedback.
     pub fn get_hud_state_json() -> String {
         let hud = get_hud_state_impl();
         serde_json::to_string(&hud).unwrap_or_else(|_| "{}".to_owned())
@@ -95,6 +96,43 @@ impl BetterMacEngine {
         macos::accessibility::open_accessibility_settings();
     }
 
+    /// Trigger the macOS Input Monitoring permission prompt and return whether permission is granted.
+    pub fn request_input_monitoring() -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let granted = macos::accessibility::request_input_monitoring();
+            if granted && macos::accessibility::is_trusted() {
+                macos::engine::BetterMacRuntime::shared().ensure_tap_started();
+            }
+            granted
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    /// Open macOS System Settings -> Privacy & Security -> Input Monitoring.
+    pub fn open_input_monitoring_settings() {
+        #[cfg(target_os = "macos")]
+        macos::accessibility::open_input_monitoring_settings();
+    }
+
+    /// Batch resolve real macOS app / folder / command / browser icons as 64×64 PNG data URIs.
+    /// Input JSON: `Array<{ cacheKey, actionType, target }>`
+    /// Output JSON: `Record<string, string>` (`cacheKey -> "data:image/png;base64,..."`)
+    pub fn get_target_icons_json(requests_json: String) -> String {
+        #[cfg(target_os = "macos")]
+        {
+            macos::icons::resolve_target_icons_json(&requests_json)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = requests_json;
+            "{}".to_owned()
+        }
+    }
+
     /// Read macOS built-in `NSWindowShouldDragOnGesture` preference.
     pub fn get_system_drag_gesture() -> bool {
         #[cfg(target_os = "macos")]
@@ -129,7 +167,7 @@ impl BetterMacEngine {
         serde_json::to_string(&apps).unwrap_or_else(|_| "[]".to_owned())
     }
 
-    /// List installed macOS applications as JSON (`RunningAppInfo[]`) for SpaceLauncher binding pickers.
+    /// List installed macOS applications as JSON (`RunningAppInfo[]`) for quick-launcher binding pickers.
     pub fn get_installed_apps_json() -> String {
         #[cfg(target_os = "macos")]
         let apps = macos::accessibility::get_installed_apps();
@@ -159,6 +197,7 @@ fn apply_config_impl(cfg: EngineConfig) -> EngineStatus {
     {
         EngineStatus {
             accessibility_trusted: false,
+            input_monitoring_granted: false,
             tap_running: false,
             master_enabled: cfg.master_enabled,
             window_active: false,
@@ -185,6 +224,7 @@ fn get_status_impl() -> EngineStatus {
     {
         EngineStatus {
             accessibility_trusted: false,
+            input_monitoring_granted: false,
             tap_running: false,
             master_enabled: false,
             window_active: false,
@@ -212,9 +252,62 @@ fn get_hud_state_impl() -> LauncherHudState {
         LauncherHudState {
             visible: false,
             leader_held: false,
+            active_group_path: Vec::new(),
+            breadcrumb: Vec::new(),
             last_triggered_key: None,
             last_triggered_label: None,
             trigger_seq: 0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exported_json_contracts_match_shared_schema() {
+        let cfg_json = BetterMacEngine::default_config_json();
+        let cfg_val: serde_json::Value = serde_json::from_str(&cfg_json).expect("valid config json");
+        let bindings = cfg_val["launcher"]["bindings"]
+            .as_array()
+            .expect("bindings array");
+        let f_group = bindings
+            .iter()
+            .find(|b| b["key"] == "F")
+            .expect("F group binding");
+        assert_eq!(f_group["actionType"], "group");
+        assert_eq!(f_group["label"], "访达与目录");
+        assert_eq!(f_group["children"].as_array().map(|a| a.len()), Some(4));
+
+        let hud_json = BetterMacEngine::get_hud_state_json();
+        let hud_val: serde_json::Value = serde_json::from_str(&hud_json).expect("valid hud json");
+        assert!(hud_val["activeGroupPath"].is_array());
+        assert!(hud_val["breadcrumb"].is_array());
+
+        let status_json = BetterMacEngine::get_status_json();
+        let status_val: serde_json::Value =
+            serde_json::from_str(&status_json).expect("valid status json");
+        assert!(status_val["inputMonitoringGranted"].is_boolean());
+        assert!(status_val["accessibilityTrusted"].is_boolean());
+        assert!(status_val["tapRunning"].is_boolean());
+        if !status_val["accessibilityTrusted"].as_bool().unwrap_or(false)
+            || !status_val["tapRunning"].as_bool().unwrap_or(false)
+        {
+            assert_eq!(status_val["windowActive"], false);
+            assert_eq!(status_val["mouseActive"], false);
+            assert_eq!(status_val["launcherActive"], false);
+        }
+
+        let icons_json = BetterMacEngine::get_target_icons_json(
+            r#"[{"cacheKey":"app:com.apple.finder","actionType":"app","target":"com.apple.finder"}]"#
+                .to_owned(),
+        );
+        let icons_val: serde_json::Value =
+            serde_json::from_str(&icons_json).expect("valid icons json");
+        let finder_uri = icons_val["app:com.apple.finder"]
+            .as_str()
+            .expect("finder icon data URI");
+        assert!(finder_uri.starts_with("data:image/png;base64,"));
     }
 }

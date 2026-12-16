@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,12 +13,12 @@ use crate::config::{
 };
 use crate::debounce::ClickDebouncer;
 use crate::geometry::{Point2D, ResizeEdges, Size2D, compute_resized_frame, detect_resize_edges};
-use crate::launcher::{LauncherEffect, SpaceLauncherMachine};
+use crate::launcher::{LauncherEffect, QuickLauncherMachine};
 use crate::macos::accessibility::{self, AxWindow};
 use crate::macos::actions::{execute_launcher_binding, perform_button_action, post_single_key};
 use crate::macos::ffi::*;
 use crate::macos::pointer::PointerController;
-use crate::smooth::SmoothScrollState;
+use crate::smooth::{SmoothScrollState, quantize_nonzero_pixel, transform_scroll_deltas};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WindowOpKind {
@@ -40,30 +40,55 @@ struct ActiveWindowSession {
 #[derive(Default)]
 struct TapLocalState {
     window_session: Option<ActiveWindowSession>,
+    /// Set when user presses Esc to cancel a Hover window session; cleared once modifiers are released.
+    hover_cancelled: bool,
+    /// Mouse button of a Drag window session cancelled via Esc so its remaining drag/up events are swallowed.
+    swallow_cancelled_button: Option<i64>,
+    /// Consume matching Esc KeyUp after cancelling a window session.
+    swallow_esc_up: bool,
+    /// Auxiliary mouse buttons whose Down event was intercepted for remapping; only swallow their matching Up.
+    swallowed_remapped_buttons: Vec<i64>,
     debouncer: ClickDebouncer,
 }
 
 #[derive(Default)]
 struct HudTelemetry {
+    active_group_path: Vec<String>,
+    breadcrumb: Vec<String>,
     last_key: Option<String>,
     last_label: Option<String>,
 }
 
+/// Pure Permission-Truth calculation shared by `status()` and unit tests.
+pub(crate) fn compute_module_active_flags(
+    cfg: &EngineConfig,
+    accessibility_trusted: bool,
+    tap_running: bool,
+) -> (bool, bool, bool) {
+    let ready = cfg.master_enabled && accessibility_trusted && tap_running;
+    (
+        ready && cfg.window.enabled,
+        ready && cfg.mouse.enabled,
+        ready && cfg.launcher.enabled,
+    )
+}
+
 /// Unified BetterMac macOS runtime:
-/// - Single CGEventTap (Window Control + Mouse Enhancement + SpaceLauncher Tap-Hold)
+/// - Single CGEventTap (Window Control + Mouse Enhancement + Quick-Launcher Tap-Hold)
 /// - 120Hz smooth-scroll emitter thread (Condvar-gated, 0% idle CPU)
 /// - 20ms launcher hold/HUD timer thread (Condvar-gated, 0% idle CPU)
 /// - IOKit pointer acceleration controller
 pub struct BetterMacRuntime {
     config: RwLock<EngineConfig>,
     tap_running: AtomicBool,
+    tap_starting: AtomicBool,
     tap_port_addr: AtomicUsize,
     run_loop_addr: AtomicUsize,
     pointer: PointerController,
     smooth_state: Mutex<SmoothScrollState>,
     smooth_wake: Condvar,
     tap_state: Mutex<TapLocalState>,
-    launcher_state: Mutex<SpaceLauncherMachine>,
+    launcher_state: Mutex<QuickLauncherMachine>,
     launcher_wake: Condvar,
     launcher_hud_visible: AtomicBool,
     launcher_leader_held: AtomicBool,
@@ -86,13 +111,14 @@ impl BetterMacRuntime {
                 let rt = Arc::new(Self {
                     config: RwLock::new(EngineConfig::default()),
                     tap_running: AtomicBool::new(false),
+                    tap_starting: AtomicBool::new(false),
                     tap_port_addr: AtomicUsize::new(0),
                     run_loop_addr: AtomicUsize::new(0),
                     pointer: PointerController::default(),
                     smooth_state: Mutex::new(SmoothScrollState::default()),
                     smooth_wake: Condvar::new(),
                     tap_state: Mutex::new(TapLocalState::default()),
-                    launcher_state: Mutex::new(SpaceLauncherMachine::default()),
+                    launcher_state: Mutex::new(QuickLauncherMachine::default()),
                     launcher_wake: Condvar::new(),
                     launcher_hud_visible: AtomicBool::new(false),
                     launcher_leader_held: AtomicBool::new(false),
@@ -116,28 +142,48 @@ impl BetterMacRuntime {
     pub fn apply_config(&self, cfg: EngineConfig) -> EngineStatus {
         let should_run =
             cfg.master_enabled && (cfg.window.enabled || cfg.mouse.enabled || cfg.launcher.enabled);
+        let window_enabled = cfg.master_enabled && cfg.window.enabled;
         let mouse_enabled = cfg.master_enabled && cfg.mouse.enabled;
         let launcher_enabled = cfg.master_enabled && cfg.launcher.enabled;
         let disable_accel = cfg.mouse.disable_pointer_acceleration;
         let pointer_speed = cfg.mouse.pointer_speed;
         let already_front = cfg.launcher.already_front_action;
+        let new_leader = cfg.launcher.leader_key;
 
-        if let Ok(mut guard) = self.config.write() {
+        let leader_changed = if let Ok(mut guard) = self.config.write() {
+            let changed = guard.launcher.leader_key != new_leader;
             *guard = cfg;
-        }
+            changed
+        } else {
+            false
+        };
 
         // Apply or restore IOKit pointer acceleration immediately.
         let _ = self
             .pointer
             .apply(mouse_enabled, disable_accel, pointer_speed);
 
+        // Immediately release any active window session (restoring AXEnhancedUserInterface via Drop)
+        // if window control was turned off.
+        if !window_enabled {
+            if let Ok(mut local) = self.tap_state.lock() {
+                local.window_session = None;
+                local.hover_cancelled = false;
+                local.swallow_cancelled_button = None;
+                local.swallow_esc_up = false;
+            }
+        }
+
         if !mouse_enabled {
             if let Ok(mut smooth) = self.smooth_state.lock() {
                 smooth.clear();
             }
+            if let Ok(mut local) = self.tap_state.lock() {
+                local.swallowed_remapped_buttons.clear();
+            }
         }
 
-        if !launcher_enabled {
+        if !launcher_enabled || leader_changed {
             let effects = self
                 .launcher_state
                 .lock()
@@ -145,6 +191,10 @@ impl BetterMacRuntime {
                 .unwrap_or_default();
             self.launcher_leader_held.store(false, Ordering::SeqCst);
             self.apply_launcher_effects(effects, already_front);
+            if let Ok(mut tele) = self.hud_telemetry.lock() {
+                tele.active_group_path.clear();
+                tele.breadcrumb.clear();
+            }
         }
 
         if should_run {
@@ -169,23 +219,27 @@ impl BetterMacRuntime {
 
         let rt = Self::shared();
         if rt
-            .tap_running
+            .tap_starting
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
             return;
         }
 
-        if let Ok(mut err) = rt.last_error.lock() {
-            *err = None;
-        }
-
-        thread::Builder::new()
+        let (tx, rx) = mpsc::sync_channel::<bool>(1);
+        let spawn_res = thread::Builder::new()
             .name("bettermac-event-tap".to_owned())
             .spawn(move || {
-                rt.run_event_tap_loop();
-            })
-            .ok();
+                rt.run_event_tap_loop(tx);
+            });
+
+        if spawn_res.is_err() {
+            self.tap_starting.store(false, Ordering::SeqCst);
+            return;
+        }
+
+        // Wait briefly for CGEventTapCreate result so `status()` reflects the real tap state.
+        let _ = rx.recv_timeout(Duration::from_millis(150));
     }
 
     pub fn stop_tap(&self) {
@@ -194,37 +248,55 @@ impl BetterMacRuntime {
             unsafe { CFRunLoopStop(rl_addr as CFRunLoopRef) };
         }
         self.tap_running.store(false, Ordering::SeqCst);
+        self.tap_starting.store(false, Ordering::SeqCst);
         if let Ok(mut local) = self.tap_state.lock() {
             local.window_session = None;
+            local.hover_cancelled = false;
+            local.swallow_cancelled_button = None;
+            local.swallow_esc_up = false;
+            local.swallowed_remapped_buttons.clear();
         }
         if let Ok(mut sm) = self.launcher_state.lock() {
             let _ = sm.reset();
         }
         self.launcher_hud_visible.store(false, Ordering::SeqCst);
         self.launcher_leader_held.store(false, Ordering::SeqCst);
+        if let Ok(mut tele) = self.hud_telemetry.lock() {
+            tele.active_group_path.clear();
+            tele.breadcrumb.clear();
+        }
     }
 
     pub fn status(&self) -> EngineStatus {
         let cfg = self.config.read().map(|g| g.clone()).unwrap_or_default();
         let trusted = accessibility::is_trusted();
+        let input_monitoring = accessibility::is_input_monitoring_granted();
         let tap_running = self.tap_running.load(Ordering::SeqCst);
 
-        // Automatically start tap once user grants Accessibility permission.
-        if trusted
+        // If system permission was revoked at runtime, stop any stale tap cleanly.
+        if !trusted && tap_running {
+            self.stop_tap();
+        } else if trusted
             && !tap_running
             && cfg.master_enabled
             && (cfg.window.enabled || cfg.mouse.enabled || cfg.launcher.enabled)
         {
+            // Automatically start tap once user grants Accessibility permission.
             self.ensure_tap_started();
         }
 
+        let live_tap = self.tap_running.load(Ordering::SeqCst);
+        let (window_active, mouse_active, launcher_active) =
+            compute_module_active_flags(&cfg, trusted, live_tap);
+
         EngineStatus {
             accessibility_trusted: trusted,
-            tap_running: self.tap_running.load(Ordering::SeqCst),
+            input_monitoring_granted: input_monitoring,
+            tap_running: live_tap,
             master_enabled: cfg.master_enabled,
-            window_active: cfg.master_enabled && cfg.window.enabled && trusted,
-            mouse_active: cfg.master_enabled && cfg.mouse.enabled && trusted,
-            launcher_active: cfg.master_enabled && cfg.launcher.enabled && trusted,
+            window_active,
+            mouse_active,
+            launcher_active,
             system_drag_gesture_enabled: accessibility::get_system_drag_gesture(),
             pointer_accel_overridden: self.pointer.is_overridden(),
             window_actions_count: self.window_actions_count.load(Ordering::Relaxed),
@@ -236,16 +308,25 @@ impl BetterMacRuntime {
         }
     }
 
-    /// Zero-syscall snapshot of the SpaceLauncher HUD state for ultra-responsive overlay rendering.
+    /// Zero-syscall snapshot of the quick-launcher HUD state for ultra-responsive overlay rendering.
     pub fn hud_state(&self) -> LauncherHudState {
-        let (last_triggered_key, last_triggered_label) = self
+        let (active_group_path, breadcrumb, last_triggered_key, last_triggered_label) = self
             .hud_telemetry
             .lock()
-            .map(|g| (g.last_key.clone(), g.last_label.clone()))
-            .unwrap_or((None, None));
+            .map(|g| {
+                (
+                    g.active_group_path.clone(),
+                    g.breadcrumb.clone(),
+                    g.last_key.clone(),
+                    g.last_label.clone(),
+                )
+            })
+            .unwrap_or_else(|_| (Vec::new(), Vec::new(), None, None));
         LauncherHudState {
             visible: self.launcher_hud_visible.load(Ordering::Acquire),
             leader_held: self.launcher_leader_held.load(Ordering::Acquire),
+            active_group_path,
+            breadcrumb,
             last_triggered_key,
             last_triggered_label,
             trigger_seq: self.launcher_trigger_seq.load(Ordering::Acquire),
@@ -357,7 +438,7 @@ impl BetterMacRuntime {
             .ok();
     }
 
-    fn run_event_tap_loop(self: Arc<Self>) {
+    fn run_event_tap_loop(self: Arc<Self>, ready_tx: mpsc::SyncSender<bool>) {
         let mask = event_mask_bit(kCGEventLeftMouseDown)
             | event_mask_bit(kCGEventLeftMouseUp)
             | event_mask_bit(kCGEventLeftMouseDragged)
@@ -388,13 +469,19 @@ impl BetterMacRuntime {
             if port.is_null() {
                 let _ = Arc::from_raw(user_info as *const BetterMacRuntime);
                 self.tap_running.store(false, Ordering::SeqCst);
+                self.tap_starting.store(false, Ordering::SeqCst);
                 if let Ok(mut err) = self.last_error.lock() {
                     *err = Some(
-                        "无法创建全局事件钩子，请在系统设置 -> 隐私与安全性 -> 辅助功能中允许 BetterMac"
+                        "无法创建全局事件监听，请在系统设置 -> 隐私与安全性中允许「辅助功能」与「输入监控」"
                             .to_owned(),
                     );
                 }
+                let _ = ready_tx.send(false);
                 return;
+            }
+
+            if let Ok(mut err) = self.last_error.lock() {
+                *err = None;
             }
 
             self.tap_port_addr.store(port as usize, Ordering::SeqCst);
@@ -404,6 +491,11 @@ impl BetterMacRuntime {
 
             CFRunLoopAddSource(run_loop, source, kCFRunLoopCommonModes);
             CGEventTapEnable(port, true);
+
+            // Only mark `tap_running = true` AFTER the tap port is created and enabled.
+            self.tap_running.store(true, Ordering::SeqCst);
+            self.tap_starting.store(false, Ordering::SeqCst);
+            let _ = ready_tx.send(true);
 
             CFRunLoopRun();
 
@@ -416,6 +508,7 @@ impl BetterMacRuntime {
         }
 
         self.tap_running.store(false, Ordering::SeqCst);
+        self.tap_starting.store(false, Ordering::SeqCst);
     }
 
     fn handle_event(&self, event_type: CGEventType, event: CGEventRef) -> CGEventRef {
@@ -453,7 +546,7 @@ impl BetterMacRuntime {
             }
         }
 
-        // 2. SpaceLauncher Tap-Hold Engine (Leader + Letter Quick Launch)
+        // 2. Quick-Launcher Tap-Hold Engine (Leader + Key / Multi-Level Group Launch)
         if cfg.launcher.enabled {
             if self.handle_launcher_event(&cfg, event_type, event) {
                 return ptr::null_mut();
@@ -470,7 +563,7 @@ impl BetterMacRuntime {
         event
     }
 
-    /// Returns `true` when the event is consumed by the SpaceLauncher Tap-Hold engine.
+    /// Returns `true` when the event is consumed by the Quick-Launcher Tap-Hold engine.
     fn handle_launcher_event(
         &self,
         cfg: &EngineConfig,
@@ -595,11 +688,22 @@ impl BetterMacRuntime {
                 LauncherEffect::SetHudVisible(visible) => {
                     self.launcher_hud_visible.store(visible, Ordering::Release);
                 }
+                LauncherEffect::SetGroupState {
+                    active_group_path,
+                    breadcrumb,
+                } => {
+                    if let Ok(mut tele) = self.hud_telemetry.lock() {
+                        tele.active_group_path = active_group_path;
+                        tele.breadcrumb = breadcrumb;
+                    }
+                }
                 LauncherEffect::Trigger(binding) => {
                     self.launcher_hud_visible.store(false, Ordering::Release);
                     self.launcher_triggers_count.fetch_add(1, Ordering::Relaxed);
                     self.launcher_trigger_seq.fetch_add(1, Ordering::Release);
                     if let Ok(mut tele) = self.hud_telemetry.lock() {
+                        tele.active_group_path.clear();
+                        tele.breadcrumb.clear();
                         tele.last_key = Some(binding.key.clone());
                         tele.last_label = Some(binding.label.clone());
                     }
@@ -625,6 +729,15 @@ impl BetterMacRuntime {
             return false;
         };
 
+        // Swallow matching Esc KeyUp after cancelling a window session.
+        if event_type == kCGEventKeyUp && local.swallow_esc_up {
+            let key_code = unsafe { CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) };
+            if key_code == 53 {
+                local.swallow_esc_up = false;
+                return true;
+            }
+        }
+
         // Esc cancels active move/resize and restores the original frame.
         if event_type == kCGEventKeyDown && wcfg.esc_to_cancel {
             let key_code = unsafe { CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) };
@@ -632,13 +745,20 @@ impl BetterMacRuntime {
                 if let Some(session) = local.window_session.take() {
                     session.window.set_position(session.initial_origin);
                     session.window.set_size(session.initial_size);
+                    session.window.set_position(session.initial_origin);
+                    local.swallow_esc_up = true;
+                    if session.from_hover {
+                        local.hover_cancelled = true;
+                    } else {
+                        local.swallow_cancelled_button = Some(session.mouse_button);
+                    }
                     return true;
                 }
             }
             return false;
         }
 
-        // Release hover session as soon as modifier keys are released.
+        // Release hover session (and reset hover_cancelled latch) as soon as modifier keys are released.
         if event_type == kCGEventFlagsChanged {
             if let Some(session) = &local.window_session {
                 if session.from_hover {
@@ -651,12 +771,20 @@ impl BetterMacRuntime {
                     }
                 }
             }
+            if local.hover_cancelled {
+                let any_match = (wcfg.move_enabled && wcfg.move_modifiers.matches_cg_flags(flags))
+                    || (wcfg.resize_enabled && wcfg.resize_modifiers.matches_cg_flags(flags));
+                if !any_match {
+                    local.hover_cancelled = false;
+                }
+            }
             return false;
         }
 
         match wcfg.trigger_mode {
             WindowTriggerMode::Drag => match event_type {
                 kCGEventLeftMouseDown => {
+                    local.swallow_cancelled_button = None;
                     if wcfg.move_enabled && wcfg.move_modifiers.matches_cg_flags(flags) {
                         if let Some(session) = start_window_session(cursor, false, 0, wcfg, false) {
                             local.window_session = Some(session);
@@ -667,6 +795,7 @@ impl BetterMacRuntime {
                     false
                 }
                 kCGEventRightMouseDown => {
+                    local.swallow_cancelled_button = None;
                     if wcfg.resize_enabled
                         && wcfg.resize_mouse_button == ResizeMouseButton::Right
                         && wcfg.resize_modifiers.matches_cg_flags(flags)
@@ -682,6 +811,9 @@ impl BetterMacRuntime {
                 kCGEventOtherMouseDown => {
                     let btn =
                         unsafe { CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber) };
+                    if local.swallow_cancelled_button == Some(btn) {
+                        local.swallow_cancelled_button = None;
+                    }
                     if btn == 2
                         && wcfg.resize_enabled
                         && wcfg.resize_mouse_button == ResizeMouseButton::Middle
@@ -698,8 +830,18 @@ impl BetterMacRuntime {
                 kCGEventLeftMouseDragged
                 | kCGEventRightMouseDragged
                 | kCGEventOtherMouseDragged => {
+                    let btn = match event_type {
+                        kCGEventLeftMouseDragged => 0,
+                        kCGEventRightMouseDragged => 1,
+                        _ => unsafe {
+                            CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber)
+                        },
+                    };
+                    if local.swallow_cancelled_button == Some(btn) {
+                        return true;
+                    }
                     if let Some(session) = local.window_session.as_mut() {
-                        if !session.from_hover {
+                        if !session.from_hover && session.mouse_button == btn {
                             apply_session_delta(session, cursor);
                             return true;
                         }
@@ -707,6 +849,10 @@ impl BetterMacRuntime {
                     false
                 }
                 kCGEventLeftMouseUp => {
+                    if local.swallow_cancelled_button == Some(0) {
+                        local.swallow_cancelled_button = None;
+                        return true;
+                    }
                     if local
                         .window_session
                         .as_ref()
@@ -718,6 +864,10 @@ impl BetterMacRuntime {
                     false
                 }
                 kCGEventRightMouseUp => {
+                    if local.swallow_cancelled_button == Some(1) {
+                        local.swallow_cancelled_button = None;
+                        return true;
+                    }
                     if local
                         .window_session
                         .as_ref()
@@ -731,6 +881,10 @@ impl BetterMacRuntime {
                 kCGEventOtherMouseUp => {
                     let btn =
                         unsafe { CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber) };
+                    if local.swallow_cancelled_button == Some(btn) {
+                        local.swallow_cancelled_button = None;
+                        return true;
+                    }
                     if local
                         .window_session
                         .as_ref()
@@ -763,9 +917,13 @@ impl BetterMacRuntime {
                 match desired {
                     None => {
                         local.window_session = None;
+                        local.hover_cancelled = false;
                         false
                     }
                     Some(is_resize) => {
+                        if local.hover_cancelled {
+                            return false;
+                        }
                         let needs_new = match &local.window_session {
                             None => true,
                             Some(s) => {
@@ -807,53 +965,46 @@ impl BetterMacRuntime {
                     return false;
                 }
 
+                // Preserve native Cmd+Wheel / Ctrl+Wheel zoom gestures untouched.
+                let flags = unsafe { CGEventGetFlags(event) };
+                if (flags & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl)) != 0 {
+                    return false;
+                }
+
                 if !mcfg.excluded_apps.is_empty()
                     && is_cursor_app_excluded(event, &mcfg.excluded_apps)
                 {
                     return false;
                 }
 
-                let mut dy = unsafe {
+                let mut raw_dy = unsafe {
                     CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1)
                 } as f64;
-                let mut dx = unsafe {
+                let mut raw_dx = unsafe {
                     CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2)
                 } as f64;
 
-                if dy == 0.0 {
+                if raw_dy == 0.0 {
                     let line_y = unsafe {
                         CGEventGetIntegerValueField(event, kCGScrollWheelEventDeltaAxis1)
                     };
-                    dy = (line_y as f64) * 18.0;
+                    raw_dy = (line_y as f64) * 18.0;
                 }
-                if dx == 0.0 {
+                if raw_dx == 0.0 {
                     let line_x = unsafe {
                         CGEventGetIntegerValueField(event, kCGScrollWheelEventDeltaAxis2)
                     };
-                    dx = (line_x as f64) * 18.0;
+                    raw_dx = (line_x as f64) * 18.0;
                 }
 
-                if dx == 0.0 && dy == 0.0 {
+                if raw_dx == 0.0 && raw_dy == 0.0 {
                     return false;
                 }
 
-                if mcfg.reverse_vertical {
-                    dy = -dy;
-                }
-                if mcfg.reverse_horizontal {
-                    dx = -dx;
-                }
-
-                let flags = unsafe { CGEventGetFlags(event) };
-                if mcfg.shift_horizontal_scroll && (flags & kCGEventFlagMaskShift) != 0 && dx == 0.0
-                {
-                    dx = dy;
-                    dy = 0.0;
-                }
-                if mcfg.option_precise_scroll && (flags & kCGEventFlagMaskAlternate) != 0 {
-                    dx *= 0.35;
-                    dy *= 0.35;
-                }
+                let shift_down = (flags & kCGEventFlagMaskShift) != 0;
+                let option_down = (flags & kCGEventFlagMaskAlternate) != 0;
+                let (dx, dy, needs_rewrite) =
+                    transform_scroll_deltas(raw_dx, raw_dy, shift_down, option_down, mcfg);
 
                 if mcfg.smooth_scroll {
                     if let Ok(mut smooth) = self.smooth_state.lock() {
@@ -863,13 +1014,8 @@ impl BetterMacRuntime {
                     return true;
                 }
 
-                // Non-smooth mode: emit adjusted pixel scroll when direction/modifier changed.
-                let needs_rewrite = mcfg.reverse_vertical
-                    || mcfg.reverse_horizontal
-                    || (mcfg.shift_horizontal_scroll && (flags & kCGEventFlagMaskShift) != 0)
-                    || (mcfg.option_precise_scroll && (flags & kCGEventFlagMaskAlternate) != 0);
                 if needs_rewrite {
-                    post_pixel_scroll(dx.round() as i32, dy.round() as i32);
+                    post_pixel_scroll(quantize_nonzero_pixel(dx), quantize_nonzero_pixel(dy));
                     return true;
                 }
                 false
@@ -904,6 +1050,9 @@ impl BetterMacRuntime {
                         {
                             return false;
                         }
+                        if let Ok(mut local) = self.tap_state.lock() {
+                            local.swallowed_remapped_buttons.push(button);
+                        }
                         if action != MouseButtonAction::Disabled {
                             perform_button_action(action);
                             self.button_remaps_count.fetch_add(1, Ordering::Relaxed);
@@ -929,9 +1078,15 @@ impl BetterMacRuntime {
                 }
 
                 if event_type == kCGEventOtherMouseUp {
-                    let action = action_for_button(button, mcfg);
-                    if action != MouseButtonAction::Default {
-                        return true;
+                    if let Ok(mut local) = self.tap_state.lock() {
+                        if let Some(pos) = local
+                            .swallowed_remapped_buttons
+                            .iter()
+                            .position(|&b| b == button)
+                        {
+                            local.swallowed_remapped_buttons.remove(pos);
+                            return true;
+                        }
                     }
                 }
                 false
@@ -945,7 +1100,7 @@ fn state_active(state: &SmoothScrollState) -> bool {
     state.is_active()
 }
 
-fn sm_active(sm: &SpaceLauncherMachine) -> bool {
+fn sm_active(sm: &QuickLauncherMachine) -> bool {
     sm.is_leader_active()
 }
 
@@ -1044,9 +1199,18 @@ fn apply_session_delta(session: &mut ActiveWindowSession, cursor: Point2D) {
                 },
             );
             if edges.left || edges.top {
-                session.window.set_position(new_origin);
+                let shrinking = new_size.width < session.initial_size.width
+                    || new_size.height < session.initial_size.height;
+                if shrinking {
+                    session.window.set_size(new_size);
+                    session.window.set_position(new_origin);
+                } else {
+                    session.window.set_position(new_origin);
+                    session.window.set_size(new_size);
+                }
+            } else {
+                session.window.set_size(new_size);
             }
-            session.window.set_size(new_size);
         }
     }
 }
@@ -1077,4 +1241,50 @@ unsafe extern "C" fn event_tap_callback(
     }
     let rt = unsafe { &*(user_info as *const BetterMacRuntime) };
     rt.handle_event(event_type, event)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_truth_never_reports_active_without_trust_and_live_tap() {
+        let cfg = EngineConfig::default();
+
+        // Untrusted -> all false even if tap flag were somehow true
+        assert_eq!(
+            compute_module_active_flags(&cfg, false, false),
+            (false, false, false)
+        );
+        assert_eq!(
+            compute_module_active_flags(&cfg, false, true),
+            (false, false, false)
+        );
+
+        // Trusted but tap NOT running -> all false
+        assert_eq!(
+            compute_module_active_flags(&cfg, true, false),
+            (false, false, false)
+        );
+
+        // Trusted AND tap running -> respects master + per-module enabled flags
+        assert_eq!(
+            compute_module_active_flags(&cfg, true, true),
+            (true, true, true)
+        );
+
+        let mut partial = cfg.clone();
+        partial.mouse.enabled = false;
+        assert_eq!(
+            compute_module_active_flags(&partial, true, true),
+            (true, false, true)
+        );
+
+        let mut paused = cfg;
+        paused.master_enabled = false;
+        assert_eq!(
+            compute_module_active_flags(&paused, true, true),
+            (false, false, false)
+        );
+    }
 }

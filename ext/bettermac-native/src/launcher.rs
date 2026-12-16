@@ -1349,4 +1349,55 @@ mod tests {
         assert!(sp_up.consume);
         assert!(sp_up.effects.is_empty());
     }
+
+    #[test]
+    fn deciding_group_commits_on_hold_delay_tick() {
+        let mut sm = QuickLauncherMachine::default();
+        let cfg = group_cfg();
+        let t0 = Instant::now();
+
+        // Space↓ -> 40ms later F↓ (enters Deciding) -> tick at 180ms (>= hold_delay_ms 170)
+        assert!(sm.on_key_down(49, 0, false, t0, &cfg).consume);
+        assert!(sm
+            .on_key_down(3, 0, false, t0 + Duration::from_millis(40), &cfg)
+            .consume);
+
+        let effects = sm.on_tick(t0 + Duration::from_millis(180), &cfg);
+        assert!(sm.is_hud_visible());
+        assert_eq!(sm.active_group_path(), vec!["bind-f".to_owned()]);
+        assert_eq!(sm.breadcrumb(), vec!["F · 访达与目录".to_owned()]);
+        assert!(effects.contains(&LauncherEffect::SetHudVisible(true)));
+    }
+
+    #[test]
+    fn modifier_leader_navigates_group_and_triggers_child() {
+        let mut sm = QuickLauncherMachine::default();
+        let mut cfg = group_cfg();
+        cfg.leader_key = LeaderKeyKind::RightOption;
+        let t0 = Instant::now();
+
+        // RightOption down (keyCode 61, OPT flag 1<<19)
+        let down = sm.on_flags_changed(61, 1 << 19, t0, &cfg);
+        assert!(!down.consume);
+
+        // Press F -> enter group
+        let d_f = sm.on_key_down(3, 1 << 19, false, t0 + Duration::from_millis(30), &cfg);
+        assert!(d_f.consume);
+        assert_eq!(sm.active_group_path(), vec!["bind-f"]);
+        assert!(sm.is_hud_visible());
+
+        // Press K -> trigger Desktop
+        let d_k = sm.on_key_down(40, 1 << 19, false, t0 + Duration::from_millis(90), &cfg);
+        assert!(d_k.consume);
+        assert!(d_k.effects.iter().any(|e| matches!(
+            e,
+            LauncherEffect::Trigger(b) if b.key == "K" && b.target == "~/Desktop"
+        )));
+        assert!(sm.active_group_path().is_empty());
+
+        // Release RightOption
+        let up = sm.on_flags_changed(61, 0, t0 + Duration::from_millis(140), &cfg);
+        assert!(!up.consume);
+        assert!(!sm.is_leader_active());
+    }
 }

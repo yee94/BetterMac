@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::process::Command;
 use std::ptr;
 
@@ -40,8 +41,11 @@ pub fn post_single_key(key_code: CGKeyCode, key_down: bool, flags: CGEventFlags)
     }
 }
 
-/// Execute a SpaceLauncher binding asynchronously so the CGEventTap never blocks.
+/// Execute a quick-launcher binding asynchronously so the CGEventTap never blocks.
 pub fn execute_launcher_binding(binding: LauncherBinding, already_front: AlreadyFrontAction) {
+    if binding.action_type == LauncherActionType::Group {
+        return;
+    }
     std::thread::spawn(move || {
         let target = binding.target.trim().to_owned();
         if target.is_empty() {
@@ -50,9 +54,18 @@ pub fn execute_launcher_binding(binding: LauncherBinding, already_front: Already
 
         match binding.action_type {
             LauncherActionType::App => {
-                if already_front == AlreadyFrontAction::Hide && !target.starts_with('/') {
-                    if accessibility::hide_if_frontmost(&target) {
-                        return;
+                if already_front == AlreadyFrontAction::Hide {
+                    let bundle_for_hide = if target.starts_with('/') && target.ends_with(".app") {
+                        accessibility::read_app_bundle_id(Path::new(&target))
+                    } else if !target.starts_with('/') && target.contains('.') {
+                        Some(target.clone())
+                    } else {
+                        None
+                    };
+                    if let Some(bid) = bundle_for_hide {
+                        if accessibility::hide_if_frontmost(&bid) {
+                            return;
+                        }
                     }
                 }
                 if target.starts_with('/') || target.ends_with(".app") {
@@ -79,6 +92,7 @@ pub fn execute_launcher_binding(binding: LauncherBinding, already_front: Already
             LauncherActionType::Command => {
                 let _ = Command::new("/bin/zsh").args(["-lc", &target]).spawn();
             }
+            LauncherActionType::Group => {}
         }
     });
 }
