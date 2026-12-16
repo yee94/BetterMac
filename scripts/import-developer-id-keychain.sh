@@ -31,7 +31,7 @@ security import "$cert_path" \
   -k "$keychain_path" \
   -T /usr/bin/codesign \
   -T /usr/bin/security \
-  -T /usr/bin/productbuild
+  -T /usr/bin/productbuild >/dev/null
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain_path"
 
 # Keep the user's existing keychains in the search list and avoid changing the
