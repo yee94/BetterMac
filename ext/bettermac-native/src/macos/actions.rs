@@ -1,10 +1,16 @@
 use std::path::Path;
 use std::process::Command;
 use std::ptr;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::config::{AlreadyFrontAction, LauncherActionType, LauncherBinding, MouseButtonAction};
-use crate::macos::accessibility;
+use crate::macos::accessibility::{self, AppToggle};
 use crate::macos::ffi::*;
+
+const APP_TOGGLE_COOLDOWN: Duration = Duration::from_millis(250);
+static APP_TOGGLE_LOCK: Mutex<()> = Mutex::new(());
+static LAST_APP_TOGGLE: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
 /// Dispatch a macOS action for a remapped mouse button (side buttons / middle button).
 pub fn perform_button_action(action: MouseButtonAction) {
@@ -54,21 +60,34 @@ pub fn execute_launcher_binding(binding: LauncherBinding, already_front: Already
 
         match binding.action_type {
             LauncherActionType::App => {
-                if already_front == AlreadyFrontAction::Hide {
-                    let mut candidates = vec![target.clone()];
-                    if target.starts_with('/') && target.ends_with(".app") {
-                        if let Some(bid) = accessibility::read_app_bundle_id(Path::new(&target)) {
-                            candidates.push(bid);
-                        }
-                    } else if let Some(stem) = target.strip_suffix(".app") {
-                        candidates.push(stem.to_owned());
-                    }
-                    if candidates
-                        .iter()
-                        .any(|c| accessibility::hide_if_frontmost(c))
+                // Serialize app toggles: `open` is slower than a key press, so a rapid second press
+                // would otherwise see the app already frontmost and hide it right after it appeared.
+                let _guard = APP_TOGGLE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                {
+                    let mut last = LAST_APP_TOGGLE.lock().unwrap_or_else(|e| e.into_inner());
+                    if last
+                        .as_ref()
+                        .is_some_and(|(t, at)| *t == target && at.elapsed() < APP_TOGGLE_COOLDOWN)
                     {
                         return;
                     }
+                    *last = Some((target.clone(), Instant::now()));
+                }
+
+                let mut candidates = vec![target.clone()];
+                if target.starts_with('/') && target.ends_with(".app") {
+                    if let Some(bid) = accessibility::read_app_bundle_id(Path::new(&target)) {
+                        candidates.push(bid);
+                    }
+                } else if let Some(stem) = target.strip_suffix(".app") {
+                    candidates.push(stem.to_owned());
+                }
+                match accessibility::toggle_running_app(
+                    &candidates,
+                    already_front == AlreadyFrontAction::Hide,
+                ) {
+                    AppToggle::Hidden | AppToggle::Restored | AppToggle::Kept => return,
+                    AppToggle::NotRunning | AppToggle::Background => {}
                 }
                 if target.starts_with('/') || target.ends_with(".app") {
                     let _ = Command::new("open").arg("-a").arg(&target).spawn();

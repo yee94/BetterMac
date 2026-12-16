@@ -266,47 +266,111 @@ pub fn frontmost_bundle_id() -> Option<String> {
     }
 }
 
-/// Hide the frontmost application if its bundle ID matches `target_bundle_id`.
-/// Returns `true` if the app was frontmost and hidden.
-pub fn hide_if_frontmost(target_bundle_id: &str) -> bool {
+/// Outcome of toggling a launcher target that may already be running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppToggle {
+    /// No running regular app matched; the caller should launch it.
+    NotRunning,
+    /// Running in the background with visible state; the caller should ask the system to reopen it.
+    Background,
+    /// Was frontmost and got hidden, so macOS returns to the previous app.
+    Hidden,
+    /// Was hidden and got unhidden in place with all its windows, then activated.
+    Restored,
+    /// Was frontmost and the user chose to keep it there.
+    Kept,
+}
+
+/// Toggle a running app matched by bundle ID, localized name, or bundle path (case-insensitive).
+/// Hidden apps are unhidden in place instead of being reopened, so their windows come back untouched.
+pub fn toggle_running_app(candidates: &[String], hide_when_front: bool) -> AppToggle {
     let _pool = AutoreleasePool::new();
+    unsafe {
+        let Some(app) = find_running_app(candidates) else {
+            return AppToggle::NotRunning;
+        };
+        let msg_bool: extern "C" fn(*mut c_void, *mut c_void) -> bool =
+            std::mem::transmute(objc_msgSend as *const ());
+        let is_hidden = msg_bool(app, sel_registerName(c"isHidden".as_ptr()));
+        let is_active = msg_bool(app, sel_registerName(c"isActive".as_ptr()));
+
+        if is_hidden {
+            msg_bool(app, sel_registerName(c"unhide".as_ptr()));
+            activate_app_all_windows(app);
+            return AppToggle::Restored;
+        }
+        if is_active {
+            if !hide_when_front {
+                return AppToggle::Kept;
+            }
+            msg_bool(app, sel_registerName(c"hide".as_ptr()));
+            return AppToggle::Hidden;
+        }
+        AppToggle::Background
+    }
+}
+
+unsafe fn activate_app_all_windows(app: *mut c_void) {
+    unsafe {
+        // NSApplicationActivateAllWindows (1 << 0) | NSApplicationActivateIgnoringOtherApps (1 << 1)
+        let sel_activate = sel_registerName(c"activateWithOptions:".as_ptr());
+        let msg_activate: extern "C" fn(*mut c_void, *mut c_void, usize) -> bool =
+            std::mem::transmute(objc_msgSend as *const ());
+        let _ = msg_activate(app, sel_activate, 0b11);
+    }
+}
+
+/// First running regular app (not a helper process) whose identity matches any candidate.
+unsafe fn find_running_app(candidates: &[String]) -> Option<*mut c_void> {
     unsafe {
         let ws_cls = objc_getClass(c"NSWorkspace".as_ptr());
         if ws_cls.is_null() {
-            return false;
+            return None;
         }
-        let sel_shared = sel_registerName(c"sharedWorkspace".as_ptr());
         let msg_id: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
             std::mem::transmute(objc_msgSend as *const ());
-        let ws = msg_id(ws_cls, sel_shared);
+        let ws = msg_id(ws_cls, sel_registerName(c"sharedWorkspace".as_ptr()));
         if ws.is_null() {
-            return false;
+            return None;
         }
-        let sel_front = sel_registerName(c"frontmostApplication".as_ptr());
-        let app = msg_id(ws, sel_front);
-        if app.is_null() {
-            return false;
+        let list = msg_id(ws, sel_registerName(c"runningApplications".as_ptr()));
+        if list.is_null() {
+            return None;
         }
-        let matches_bundle = nsstring_prop(app, c"bundleIdentifier")
-            .is_some_and(|id| id.eq_ignore_ascii_case(target_bundle_id));
-        let matches_name = nsstring_prop(app, c"localizedName")
-            .is_some_and(|name| name.eq_ignore_ascii_case(target_bundle_id));
-        let matches_path = {
-            let sel_url = sel_registerName(c"bundleURL".as_ptr());
-            let url = msg_id(app, sel_url);
-            !url.is_null()
-                && nsstring_prop(url, c"path").is_some_and(|p| {
-                    p.trim_end_matches('/')
-                        .eq_ignore_ascii_case(target_bundle_id.trim_end_matches('/'))
-                })
-        };
-        if !(matches_bundle || matches_name || matches_path) {
-            return false;
-        }
-        let sel_hide = sel_registerName(c"hide".as_ptr());
-        let msg_bool: extern "C" fn(*mut c_void, *mut c_void) -> bool =
+        let msg_usize: extern "C" fn(*mut c_void, *mut c_void) -> usize =
             std::mem::transmute(objc_msgSend as *const ());
-        msg_bool(app, sel_hide)
+        let count = msg_usize(list, sel_registerName(c"count".as_ptr()));
+        let msg_at: extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let msg_isize: extern "C" fn(*mut c_void, *mut c_void) -> isize =
+            std::mem::transmute(objc_msgSend as *const ());
+        let sel_at = sel_registerName(c"objectAtIndex:".as_ptr());
+        let sel_policy = sel_registerName(c"activationPolicy".as_ptr());
+        let sel_url = sel_registerName(c"bundleURL".as_ptr());
+
+        for idx in 0..count {
+            let app = msg_at(list, sel_at, idx);
+            // NSApplicationActivationPolicyRegular == 0
+            if app.is_null() || msg_isize(app, sel_policy) != 0 {
+                continue;
+            }
+            let bundle_id = nsstring_prop(app, c"bundleIdentifier");
+            let name = nsstring_prop(app, c"localizedName");
+            let url = msg_id(app, sel_url);
+            let path = if url.is_null() { None } else { nsstring_prop(url, c"path") };
+            let matched = candidates.iter().any(|c| {
+                let c = c.trim_end_matches('/');
+                bundle_id.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(c))
+                    || name.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(c))
+                    || path
+                        .as_deref()
+                        .is_some_and(|v| v.trim_end_matches('/').eq_ignore_ascii_case(c))
+            });
+            if matched {
+                return Some(app);
+            }
+        }
+        None
     }
 }
 
