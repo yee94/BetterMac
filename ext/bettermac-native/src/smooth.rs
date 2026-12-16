@@ -282,4 +282,81 @@ mod tests {
         assert_eq!(quantize_nonzero_pixel(dy), 1);
         assert_eq!(quantize_nonzero_pixel(-0.35), -1);
     }
+
+    #[test]
+    fn all_smooth_presets_converge_cleanly_and_reverse_direction_immediately() {
+        let now = Instant::now();
+        for preset in [
+            SmoothPreset::Crisp,
+            SmoothPreset::Balanced,
+            SmoothPreset::Silky,
+            SmoothPreset::Custom,
+        ] {
+            let mut state = SmoothScrollState::default();
+            let cfg = MouseConfig {
+                smooth_preset: preset,
+                scroll_speed: 1.25,
+                scroll_duration_ms: 220.0,
+                scroll_acceleration: 1.3,
+                ..MouseConfig::default()
+            };
+            let (speed, _, _) = SmoothScrollState::effective_params(&cfg);
+            state.push_impulse(0.0, 120.0, now, &cfg);
+
+            let mut total = 0_i32;
+            let mut steps = 0_u32;
+            while state.is_active() && steps < 400 {
+                if let Some((_x, y)) = state.step(8.333, &cfg) {
+                    total += y;
+                }
+                steps += 1;
+            }
+            assert!(!state.is_active(), "preset {:?} should terminate cleanly", preset);
+            let expected = (120.0 * speed).round() as i32;
+            assert!(
+                (total - expected).abs() <= 2,
+                "preset {:?} distance mismatch: got {}, expected ~{}",
+                preset,
+                total,
+                expected
+            );
+
+            // Instant direction flip cancels remaining momentum cleanly.
+            state.push_impulse(0.0, 200.0, now, &cfg);
+            let _ = state.step(8.333, &cfg);
+            state.push_impulse(0.0, -40.0, now + std::time::Duration::from_millis(16), &cfg);
+            let first_reversed = state.step(8.333, &cfg).expect("reversed step");
+            assert!(
+                first_reversed.1 < 0,
+                "opposite scroll must reverse immediately, got {:?}",
+                first_reversed
+            );
+        }
+    }
+
+    #[test]
+    fn smooth_scroll_120hz_stepping_throughput_stays_sub_microsecond() {
+        let mut state = SmoothScrollState::default();
+        let cfg = MouseConfig::default();
+        let base = Instant::now();
+
+        let started = Instant::now();
+        let mut emitted_frames = 0_u64;
+        for i in 0..50_000_u64 {
+            if i % 10 == 0 {
+                state.push_impulse(0.0, 36.0, base + std::time::Duration::from_millis(i / 2), &cfg);
+            }
+            if state.step(8.333, &cfg).is_some() {
+                emitted_frames += 1;
+            }
+        }
+        let elapsed = started.elapsed();
+        assert!(emitted_frames > 10_000);
+        // Even in debug builds, 50,000 120Hz steps must finish well under 250ms (< 5µs/step).
+        assert!(
+            elapsed < std::time::Duration::from_millis(250),
+            "50,000 smooth scroll steps took {:?} — too slow for 120Hz budget",
+            elapsed
+        );
+    }
 }

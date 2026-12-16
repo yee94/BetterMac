@@ -365,6 +365,24 @@ pub fn default_launcher_bindings() -> Vec<LauncherBinding> {
             children: Vec::new(),
         },
         LauncherBinding {
+            id: "bind-w".to_owned(),
+            key: "W".to_owned(),
+            label: "微信".to_owned(),
+            action_type: LauncherActionType::App,
+            target: "com.tencent.xinWeChat".to_owned(),
+            enabled: true,
+            children: Vec::new(),
+        },
+        LauncherBinding {
+            id: "bind-c".to_owned(),
+            key: "C".to_owned(),
+            label: "Chrome".to_owned(),
+            action_type: LauncherActionType::App,
+            target: "com.google.Chrome".to_owned(),
+            enabled: true,
+            children: Vec::new(),
+        },
+        LauncherBinding {
             id: "bind-n".to_owned(),
             key: "N".to_owned(),
             label: "备忘录".to_owned(),
@@ -467,6 +485,16 @@ mod tests {
         assert!(group.target.is_empty());
         let child_keys: Vec<&str> = group.children.iter().map(|c| c.key.as_str()).collect();
         assert_eq!(child_keys, vec!["F", "D", "A", "K"]);
+
+        assert!(bindings
+            .iter()
+            .any(|b| b.key == "T" && b.target == "com.apple.Terminal"));
+        assert!(bindings
+            .iter()
+            .any(|b| b.key == "W" && b.target == "com.tencent.xinWeChat"));
+        assert!(bindings
+            .iter()
+            .any(|b| b.key == "C" && b.target == "com.google.Chrome"));
     }
 
     #[test]

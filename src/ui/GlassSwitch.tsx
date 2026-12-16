@@ -8,9 +8,16 @@ export interface GlassSwitchProps {
   onChange: (checked: boolean) => void;
 }
 
-/** Refined macOS-proportioned toggle switch (38×22pt, crisp emerald active track). */
+/** Refined macOS-proportioned monochrome Liquid Glass toggle switch (38×22pt). */
 export function GlassSwitch(props: GlassSwitchProps) {
   const pal = () => usePalette();
+  const thumbColor = () => {
+    const p = pal();
+    if (p.isDark) {
+      return props.checked ? "#FFFFFF" : "rgba(255, 255, 255, 0.72)";
+    }
+    return p.switchThumb;
+  };
 
   return (
     <Switch
@@ -26,17 +33,23 @@ export function GlassSwitch(props: GlassSwitchProps) {
         padding: 2,
         justifyContent: "center",
         backgroundColor: props.checked ? pal().switchOnTrack : pal().switchOffTrack,
+        borderWidth: 0.5,
+        borderColor: props.checked
+          ? pal().isDark
+            ? "rgba(255, 255, 255, 0.44)"
+            : pal().accentBorder
+          : pal().controlBorder,
         opacity: props.disabled ? 0.4 : 1,
-        ...springMotion("background-color, opacity"),
+        ...springMotion("background-color, opacity, border-color"),
       }}
       thumbStyle={{
-        width: 18,
-        height: 18,
+        width: 17,
+        height: 17,
         borderRadius: 999,
-        backgroundColor: pal().switchThumb,
+        backgroundColor: thumbColor(),
         boxShadow: pal().shadowThumb,
         transform: [{ translateX: props.checked ? 16 : 0 }],
-        ...springMotion("transform"),
+        ...springMotion("transform, background-color"),
       }}
     />
   );

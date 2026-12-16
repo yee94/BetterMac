@@ -44,6 +44,7 @@ function mockModules(authorized = true) {
       "BetterMacEngine.applyConfigJson": statusJson,
       "BetterMacEngine.getStatusJson": statusJson,
       "BetterMacEngine.getHudStateJson": MOCK_HUD,
+      "BetterMacEngine.getHudVersion": 1,
       "BetterMacEngine.triggerLauncherBindingJson": true,
       "BetterMacEngine.requestAccessibility": authorized,
       "BetterMacEngine.openAccessibilitySettings": null,
@@ -54,6 +55,7 @@ function mockModules(authorized = true) {
       "BetterMacEngine.getRunningAppsJson": MOCK_APPS,
       "BetterMacEngine.getInstalledAppsJson": MOCK_APPS,
       "BetterMacEngine.getTargetIconsJson": "{}",
+      "BetterMacEngine.setDockIconVisible": true,
       "BetterMacEngine.shutdown": null,
     },
   };
@@ -89,6 +91,8 @@ test("navigates across all sections including multi-level quick launcher groups"
   await app.waitFor("Tap-Hold 防高速打字误触引擎");
   await app.waitFor("按键直达映射");
   await app.waitFor("访达与目录");
+  await app.waitFor("终端");
+  await app.waitFor("微信");
   await app.press("展开分组 访达与目录");
   await app.waitFor("下载目录");
   await app.press("新增快捷键");

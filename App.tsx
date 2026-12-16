@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, type JSX, mount, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, type JSX, mount, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button } from "nsh/base";
 import { Application, currentWindow, isAvailable, Menu, Tray, Window } from "nsh/desktop";
 import { BetterMacEngine } from "bettermac-native";
@@ -20,7 +20,9 @@ import {
   type NavSection,
   pollHudState,
   refreshStatus,
+  setDockIconVisible,
   setMasterEnabled,
+  settingsWindowVisible,
   status,
   updateLauncherConfig,
   updateMouseConfig,
@@ -97,10 +99,8 @@ function SidebarNavItem(props: {
         borderCurve: "continuous",
         backgroundColor: props.selected ? pal().navActiveBg : "transparent",
         backgroundImage: props.selected ? pal().navActiveSheen : undefined,
-        glassEffect: props.selected && supportsLiquidGlass() ? "clear" : "none",
-        glassTintColor: props.selected ? pal().navActiveTint : undefined,
         borderWidth: 0.5,
-        borderColor: props.selected ? pal().accentBorder : "transparent",
+        borderColor: props.selected ? pal().controlBorder : "transparent",
         borderTopColor: props.selected ? pal().cardTopSheen : "transparent",
         boxShadow: props.selected ? pal().shadowPill : "none",
         ...springMotion(),
@@ -151,8 +151,14 @@ function MainApp() {
   // Initialize saved preferences and start native macOS engine.
   initializeStore();
 
-  // Keep status & accessibility state fresh in real time.
-  const pollId = setInterval(refreshStatus, 2000);
+  const windowVisible = computed(() => win.state()?.visible ?? true);
+
+  // Keep status & accessibility state fresh only while the settings window is visible (0 background polling when hidden).
+  const pollId = setInterval(() => {
+    if (windowVisible()) {
+      refreshStatus();
+    }
+  }, 2000);
   // Zero-syscall atomic poll for instant floating HUD show/hide while holding Space/leader.
   const hudPollId = setInterval(() => {
     if (
@@ -167,6 +173,16 @@ function MainApp() {
     clearInterval(hudPollId);
   });
 
+  const hideSettingsWindow = () => {
+    win.hide();
+    setDockIconVisible(false);
+  };
+
+  const showSettingsWindow = () => {
+    setDockIconVisible(true);
+    win.focus();
+  };
+
   // Close button hides the window so BetterMac stays alive in the menu bar.
   // Align traffic lights concentrically inside the floating Liquid Glass sidebar (margin 12, radius 20).
   if (isAvailable) {
@@ -177,11 +193,26 @@ function MainApp() {
       backdrop: "window",
       closeOnPress: false,
     });
-    const offClose = win.on("closePress", () => win.hide());
-    cleanup(() => offClose());
+    const offClose = win.on("closePress", hideSettingsWindow);
+    const offReopen = Application.on("reopen", showSettingsWindow);
+    cleanup(() => {
+      offClose();
+      offReopen();
+    });
   }
 
-  const windowVisible = computed(() => win.state()?.visible ?? true);
+  // Keep the Dock icon visible while the settings window is shown or minimized to the Dock,
+  // and switch back to menu-bar-only Accessory mode when the settings window is hidden/closed.
+  const settingsWindowOpen = computed(() => {
+    const st = win.state();
+    if (!st) return true;
+    return st.visible || st.minimized;
+  });
+
+  effect(() => {
+    if (!isAvailable) return;
+    setDockIconVisible(settingsWindowOpen());
+  });
 
   const readLoginItem = () => {
     if (!isAvailable) return;
@@ -191,8 +222,14 @@ function MainApp() {
   };
 
   effect(() => {
-    windowVisible();
-    readLoginItem();
+    const visible = windowVisible();
+    settingsWindowVisible.set(visible);
+    if (visible) {
+      untracked(() => {
+        refreshStatus();
+        readLoginItem();
+      });
+    }
   });
 
   const handleToggleLogin = (enabled: boolean) => {
@@ -215,11 +252,11 @@ function MainApp() {
           ? "BetterMac — 运行中"
           : "BetterMac — 待授权"
         : "BetterMac — 已暂停",
-      onClick: () => (visible ? win.hide() : win.focus()),
+      onClick: () => (visible ? hideSettingsWindow() : showSettingsWindow()),
       menu: [
         {
           label: visible ? "隐藏控制面板" : "打开 BetterMac",
-          onSelect: () => (visible ? win.hide() : win.focus()),
+          onSelect: () => (visible ? hideSettingsWindow() : showSettingsWindow()),
         },
         { type: "separator" },
         {
@@ -287,7 +324,7 @@ function MainApp() {
       {
         label: "窗口",
         submenu: [
-          { label: "隐藏到菜单栏", shortcut: "mod+w", onSelect: () => win.hide() },
+          { label: "隐藏到菜单栏", shortcut: "mod+w", onSelect: hideSettingsWindow },
           { role: "minimize" },
         ],
       },
@@ -458,8 +495,6 @@ function MainApp() {
               borderCurve: "continuous",
               backgroundColor: pal().controlBg,
               backgroundImage: pal().pillSheen,
-              glassEffect: supportsLiquidGlass() ? "clear" : "none",
-              glassTintColor: pal().controlBg,
               borderWidth: 0.5,
               borderColor: pal().controlBorder,
               borderTopColor: pal().cardTopSheen,
@@ -565,7 +600,7 @@ function Root() {
         focusable={false}
         resizable={false}
         defaultPosition="center"
-        defaultSize={{ width: 460, height: 540 }}
+        defaultSize={{ width: 460, height: 590 }}
       >
         <LauncherHud />
       </Window>

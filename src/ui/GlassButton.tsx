@@ -24,7 +24,7 @@ export function GlassButton(props: GlassButtonProps) {
   const textColor = () => {
     const p = pal();
     const v = variant();
-    if (v === "primary") return p.textOnAccent;
+    if (v === "primary") return p.isDark ? "#FFFFFF" : p.textOnAccent;
     if (v === "danger") return p.danger;
     return p.textPrimary;
   };
@@ -46,10 +46,12 @@ export function GlassButton(props: GlassButtonProps) {
         props.style,
       ]}
       hoverStyle={{
-        opacity: variant() === "primary" ? 0.94 : 1,
+        opacity: variant() === "primary" ? 0.96 : 1,
         backgroundColor:
           variant() === "primary"
-            ? pal().accent
+            ? pal().isDark
+              ? "rgba(255, 255, 255, 0.21)"
+              : pal().accent
             : variant() === "danger"
               ? pal().dangerSoft
               : pal().controlHoverBg,

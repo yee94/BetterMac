@@ -1,65 +1,67 @@
-# BetterMac
+<p align="center">
+  <img src="assets/icon.png" alt="BetterMac" width="96" />
+</p>
 
-[![CI](https://github.com/yee94/BetterMac/actions/workflows/ci.yml/badge.svg)](https://github.com/yee94/BetterMac/actions/workflows/ci.yml)
+<h1 align="center">BetterMac</h1>
 
-基于 **NSH (Native Shell)** `TSX + Rust` 混合架构构建的 macOS 原生液态玻璃（Liquid Glass）菜单栏效率工具，融合三大高频能力与全套淡雅 SVG 矢量插画说明。
+<p align="center">
+  一款开源、轻量的 macOS 菜单栏效率工具，将<strong>窗口操控</strong>、<strong>外接鼠标增强</strong>与<strong>快捷启动</strong>合而为一。
+</p>
 
-## 核心能力
+---
 
-### 1. 窗口操控
-- **双触发模式**：支持 `修饰键 + 鼠标左/右键拖动`（默认 `Ctrl + Cmd`）与 `按住修饰键免点击直接滑动`。
-- **智能象限缩放（Quadrants）**：3×3 九宫格自动定位最近的边或角（8 方向），也支持经典右下角缩放。
-- **手感与保护**：操作时自动置顶、忽略全屏窗口、Electron / Chrome 流畅模式（拖动时临时关闭 `AXEnhancedUserInterface`）、按 `Esc` 一键取消回弹原位、按应用排除名单。
+## 核心功能
 
-### 2. 鼠标增强
-- **滚轮方向独立分离**：垂直/水平滚轮独立反转，仅作用于离散滚轮鼠标，触控板与妙控鼠标保持系统原生。
-- **120Hz 物理惯性平滑滚动**：独立 Condvar 唤醒渲染线程（空闲 0% CPU），内置「利落 / 均衡 / 丝滑 / 自定义」四档手感，支持速度、时长、连滚加速，以及 `Shift + 滚轮` 横滚、`Option + 滚轮` 精细慢滚。
-- **指针与微动**：IOKit 禁用/还原 macOS 指针加速度、指针速度倍率；微动防双击消抖（15~120ms）。
-- **按键映射**：侧键 4/5 与中键自由绑定通用前进/后退、调度中心、切换桌面空间、App Exposé、显示桌面或禁用；支持按应用排除。
+### 窗口操控
 
-### 3. 快捷启动
-- **按住空格 + 字母直达**：支持 `Space 空格`、`Caps Lock`、`右 Option ⌥`、`右 Command ⌘` 四种先导键，一键启动/切换应用、打开网页、目录或执行 Shell 命令；目标应用已在前台时支持自动隐藏切回上一个应用。
-- **三层 Tap-Hold 防高速打字误触**：
-  - **Prior-Idle 打字冷却保护**：刚输入常规字符后的快速空格连打自动直通打字，不吞空格。
-  - **Tap-Hold-Release Rollover 判定**：先松空格再松字母按原序补发「空格 + 字母」；按住空格内轻点字母立刻瞬时触发。
-  - **原生直通保护**：`⌘Space`（Spotlight）、`⌃Space`（输入法）、`⇧Space`（连打空格）及 `Space + 鼠标拖拽`（Figma / Photoshop 平移画布）全部无感直通。
-- **液态玻璃浮动 HUD**：长按超过延迟时间后跨桌面空间无焦点悬浮显示键位地图，肌肉记忆盲按不闪烁。
+不用瞄准标题栏或细窄边框，在窗口任意位置按住修饰键即可移动和缩放窗口。
 
-### 4. 原生 Liquid Glass 与淡雅 SVG 插画
-- 透明窗口 + macOS 原生 `NSVisualEffectView` + macOS 26/27 原生 `NSGlassEffectView`，随系统深浅色自适应。
-- 全套 14 幅主题自适应淡雅 SVG 矢量插画，直观呈现每个核心交互机制与时序原理。
-- `activationPolicy: "accessory"` 菜单栏常驻，托盘菜单内置全部模块快捷开关。
+- **两种触发方式**：默认按住修饰键（`⌃ + ⌘`）配合鼠标左键拖动移窗、右键（或中键）拖动缩放；也可切换为「按住修饰键直接滑动」的免点击模式。
+- **智能象限缩放**：自动根据指针位置就近拉动窗口的任意一条边或一个角，也可切换为经典的固定右下角缩放。
+- **顺手与防误触**：操作后台窗口时自动置顶；自动忽略原生全屏应用与游戏；针对 Chrome、Electron 等应用优化拖动流畅度；操作中途按 `Esc` 可立即取消并恢复原位。
+- **排除名单与冲突检查**：可按应用单独排除；若系统此前开启过全局拖移手势冲突项，应用内会提示并支持一键关闭。
 
-## 开发与打包
+### 鼠标增强
 
-```bash
-# 热更新开发（启动 nsh dev server + macOS 原生开发宿主，支持 TSX HMR 与 Rust 自动重编）
-bun run dev
-# 或指定端口 / 仅启动 dev server / 显示 FPS 浮层：
-# bun run dev -- --port 8792 --fps
-# bun run dev:server
+专为外接鼠标打造，自动区分外接鼠标滚轮与触控板、妙控鼠标，**完全不干扰触控板原生体验**。
 
-# 类型与 Rust 编译检查
-bun run check
+- **滚轮方向独立**：触控板保持自然滚动的同时，外接鼠标的垂直、水平滚轮可分别独立反转。
+- **平滑滚动**：消除机械滚轮的生硬顿挫，内置「利落 / 均衡 / 丝滑 / 自定义」四档手感，支持速度、时长与连滚加速调节；按住 `Shift` 滚轮可横向滚动，按住 `Option` 滚轮可精细慢滚。
+- **指针与防双击**：支持一键关闭系统指针加速度或调节指针速度倍率；支持微动防双击消抖，过滤老化鼠标的硬件误双击。
+- **按键映射**：侧键 4、侧键 5 与中键可分别绑定为通用后退、通用前进、调度中心、切换左右桌面空间、应用窗口 Exposé、显示桌面或禁用；支持按应用排除。
 
-# 运行 Rust 单元测试（14 项）+ TSX 界面测试
-bun run test
+### 快捷启动
 
-# 打包为独立 BetterMac.app
-bun run package
-```
+按住先导键再轻按字母或数字，即可在任意界面快速直达目标。
 
-热更新说明：
-- 修改 `App.tsx` / `src/**/*.tsx` 后约 120ms 推送 HMR 补丁，保留页面状态；点击窗口顶部 **Update ready · Reload** 或按 `Cmd+R` 立即生效。
-- 修改 `ext/bettermac-native/src/**/*.rs` 后后台自动重新编译 Rust 原生引擎，编译完成后提示重载。
-- `bun run dev` 启动前会自动停掉正在运行的打包版 `BetterMac.app`，避免双 `CGEventTap` 冲突（如需保留可加 `--keep-app`）。
+- **多种先导键与动作**：支持将 `Space 空格`、`Caps Lock`、`右 Option ⌥`、`右 Command ⌘` 设为先导键，一键启动或切换应用、打开常用目录、访问网页或运行终端命令；目标应用已在前台时，再次触发可自动隐藏并切回上一个应用。
+- **多级快捷分组**：支持将常用项目归入二级分组，按住先导键后连续按键逐层直达；进入分组后按 `⌫` 返回上一层，按 `Esc` 退出。
+- **防高速打字误触**：内置打字冷却保护与松键容错，快速连续输入时不吞空格、不误触；`⌘Space`（聚焦搜索）、`⌃Space`（切换输入法）、`⇧Space`（连打空格）及设计软件里的 `Space + 鼠标拖拽` 平移画布均无感直通；支持按应用排除。
+- **悬浮键位面板**：长按先导键片刻后，屏幕居中显示竖排液态玻璃提示面板，展示真实应用/目录图标、当前层级与对应按键，跨桌面空间可见且不抢焦点；熟记键位后快速按完不会弹出打扰。
 
-## CI / CD
+## 默认快捷键
 
-- **CI**（`.github/workflows/ci.yml`）：push 到 `main`、Pull Request 或手动触发时，在 `macos-26` 上安装 Node.js、Rust 与固定版本 NSH（`v0.9.0`），依次执行 `check`、`test`、`package`，并将 `BetterMac.app` 压缩为 `BetterMac-macos-arm64.zip`（含 SHA-256）上传到 Actions Artifact，保留 14 天。
-- **Release**（`.github/workflows/release.yml`）：推送形如 `v1.0.0` 的 tag（需与 `nsh.json` 中的 `version` 一致），或在 Actions 页面手动指定 tag 触发；自动完成校验、测试、打包、Developer ID 签名、Apple 公证与 stapler 装订，并创建 GitHub Release，附带已公证的 `BetterMac-<version>-macos-arm64.zip` 与 `.sha256` 校验文件。
-  - 所需仓库 Secrets：`APPLE_TEAM_ID`、`APP_STORE_CONNECT_KEY_ID`、`APP_STORE_CONNECT_ISSUER_ID`、`APP_STORE_CONNECT_PRIVATE_KEY_BASE64`、`CSC_LINK`、`CSC_KEY_PASSWORD`。
+以下为开箱默认配置，所有修饰键与映射均可在应用内自由修改：
 
-## 权限说明
+| 场景 | 默认操作 | 说明 |
+| --- | --- | --- |
+| 移动窗口 | `⌃ + ⌘` + 鼠标左键拖动 | 窗口任意位置生效 |
+| 缩放窗口 | `⌃ + ⌘` + 鼠标右键拖动 | 默认按指针所在象限就近缩放 |
+| 取消窗口操作 | 拖动中途按 `Esc` | 立即中断并恢复原位置与尺寸 |
+| 鼠标横向 / 精细滚动 | `Shift` + 滚轮 / `Option` + 滚轮 | 仅作用于外接鼠标滚轮 |
+| 快捷启动（示例） | 按住 `Space` + `S` / `T` / `N` | 直达 Safari / 终端 / 备忘录 |
+| 快捷分组（示例） | 按住 `Space` + `F` → `F` / `D` / `A` / `K` | 打开访达 / 下载目录 / 应用程序 / 桌面 |
 
-首次运行时需在 **系统设置 → 隐私与安全性 → 辅助功能** 中勾选 BetterMac；若此前开启过系统隐藏选项 `defaults write -g NSWindowShouldDragOnGesture -bool true`，可在「总览」或「通用」页一键关闭冲突。
+## 界面与日常使用
+
+- **菜单栏常驻**：关闭设置窗口后退居右上角菜单栏，不占 Dock 位置；支持开机自启，点击菜单栏图标可快速切换总开关及各模块状态。
+- **液态玻璃界面与动态示意**：随 macOS 深浅色外观自动切换；各模块配置页配有与当前选项联动的素雅平面示意，切换设置时可直观看到交互差异。
+- **真实权限状态**：界面明确区分「运行中 / 待授权 / 已暂停」，未完成系统授权前不会误标为已生效。
+
+## 安装与首次授权
+
+1. 前往 [GitHub Releases](https://github.com/yee94/BetterMac/releases) 下载最新安装包，解压后将 `BetterMac.app` 拖入「应用程序」文件夹并打开。
+2. 首次使用需在 macOS 系统设置中授予以下两项权限：
+   - **辅助功能**：前往 **系统设置 → 隐私与安全性 → 辅助功能**，勾选 BetterMac（用于窗口操控、鼠标增强与快捷启动）。
+   - **输入监控**：前往 **系统设置 → 隐私与安全性 → 输入监控**，勾选 BetterMac（用于保证全局键盘与外接鼠标侧键监听稳定）。
+3. 也可直接在 BetterMac 的「总览」或「通用」页点击按钮一键跳转系统设置，并自动检查是否存在系统手势冲突。

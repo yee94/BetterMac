@@ -260,8 +260,25 @@ unsafe extern "C" {
     ) -> kern_return_t;
 }
 
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    pub static NSApp: *mut c_void;
+}
+
+#[repr(C)]
+pub struct dispatch_queue_s {
+    _private: [u8; 0],
+}
+
 unsafe extern "C" {
     pub fn mach_task_self() -> mach_port_t;
+    pub fn pthread_main_np() -> std::ffi::c_int;
+    pub static mut _dispatch_main_q: dispatch_queue_s;
+    pub fn dispatch_async_f(
+        queue: *mut dispatch_queue_s,
+        context: *mut c_void,
+        work: unsafe extern "C" fn(*mut c_void),
+    );
     pub fn objc_getClass(name: *const c_char) -> *mut c_void;
     pub fn sel_registerName(name: *const c_char) -> *mut c_void;
     pub fn objc_msgSend();

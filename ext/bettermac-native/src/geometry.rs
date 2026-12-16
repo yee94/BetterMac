@@ -23,6 +23,63 @@ pub struct ResizeEdges {
     pub bottom: bool,
 }
 
+/// Active window manipulation mode (Move or directional Resize).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowOpKind {
+    Move,
+    Resize(ResizeEdges),
+}
+
+/// Pure computed window frame operation dispatched asynchronously to the AX worker thread
+/// so `CGEventTap` never blocks on target-app Accessibility IPC.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WindowFrameOp {
+    Move(Point2D),
+    Resize {
+        origin: Point2D,
+        size: Size2D,
+        move_origin: bool,
+        shrinking: bool,
+    },
+    Restore {
+        origin: Point2D,
+        size: Size2D,
+    },
+}
+
+/// Pure O(1) frame calculation for a move or resize drag/hover event.
+pub fn compute_window_frame_op(
+    kind: WindowOpKind,
+    initial_origin: Point2D,
+    initial_size: Size2D,
+    initial_cursor: Point2D,
+    cursor: Point2D,
+    min_size: Size2D,
+) -> WindowFrameOp {
+    let dx = cursor.x - initial_cursor.x;
+    let dy = cursor.y - initial_cursor.y;
+
+    match kind {
+        WindowOpKind::Move => WindowFrameOp::Move(Point2D {
+            x: initial_origin.x + dx,
+            y: initial_origin.y + dy,
+        }),
+        WindowOpKind::Resize(edges) => {
+            let (origin, size) =
+                compute_resized_frame(initial_origin, initial_size, dx, dy, edges, min_size);
+            let move_origin = edges.left || edges.top;
+            let shrinking =
+                size.width < initial_size.width || size.height < initial_size.height;
+            WindowFrameOp::Resize {
+                origin,
+                size,
+                move_origin,
+                shrinking,
+            }
+        }
+    }
+}
+
 impl ResizeEdges {
     pub const BOTTOM_RIGHT: Self = Self {
         left: false,
@@ -198,5 +255,54 @@ mod tests {
         let (new_origin, new_size) = compute_resized_frame(origin, size, 500.0, 0.0, edges, min_size);
         assert_eq!(new_size.width, 180.0);
         assert_eq!(new_origin.x, 200.0 + 220.0);
+    }
+
+    #[test]
+    fn window_frame_op_resize_and_move_throughput_stays_sub_microsecond() {
+        let initial_origin = Point2D { x: 120.0, y: 80.0 };
+        let initial_size = Size2D {
+            width: 1000.0,
+            height: 700.0,
+        };
+        let initial_cursor = Point2D { x: 160.0, y: 120.0 };
+        let min_size = Size2D {
+            width: 180.0,
+            height: 120.0,
+        };
+        let edges = detect_resize_edges(
+            initial_origin,
+            initial_size,
+            initial_cursor,
+            ResizeAnchorMode::Quadrants,
+        );
+        assert!(edges.left && edges.top);
+
+        let started = std::time::Instant::now();
+        let mut checksum = 0.0_f64;
+        for i in 0..100_000_u32 {
+            let cursor = Point2D {
+                x: initial_cursor.x + ((i % 400) as f64) - 200.0,
+                y: initial_cursor.y + ((i % 300) as f64) - 150.0,
+            };
+            let op = compute_window_frame_op(
+                WindowOpKind::Resize(edges),
+                initial_origin,
+                initial_size,
+                initial_cursor,
+                cursor,
+                min_size,
+            );
+            if let WindowFrameOp::Resize { origin, size, .. } = op {
+                checksum += origin.x + size.width + size.height;
+            }
+        }
+        let elapsed = started.elapsed();
+        assert!(checksum > 0.0);
+        // 100,000 resize frames (equivalent to 100 seconds at 1000Hz) must compute in < 100ms.
+        assert!(
+            elapsed < std::time::Duration::from_millis(100),
+            "100,000 window resize geometry ops took {:?} — hot path regression",
+            elapsed
+        );
     }
 }

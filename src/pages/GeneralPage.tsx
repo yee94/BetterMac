@@ -30,7 +30,7 @@ function StatusChip(props: { label: string; tone: "success" | "warning" | "neutr
   const colors = () => {
     const p = pal();
     if (props.tone === "success") return { bg: p.successSoft, fg: p.success, dot: p.success };
-    if (props.tone === "warning") return { bg: p.warningSoft, fg: p.warning, dot: p.warning };
+    if (props.tone === "warning") return { bg: p.warningSoft, fg: p.textSecondary, dot: p.warning };
     return { bg: p.controlBg, fg: p.textSecondary, dot: p.textMuted };
   };
 
@@ -96,9 +96,9 @@ export function GeneralPage(props: GeneralPageProps) {
           />
           <GlassDivider />
           <SettingRow
-            title="菜单栏常驻运行"
-            description="关闭设置窗口后自动隐藏至右上角菜单栏，保持后台低占用运行，不占据 Dock 位置。"
-            badge="Accessory"
+            title="动态程序坞与菜单栏常驻"
+            description="打开设置窗口时自动在程序坞显示图标；关闭窗口后隐藏至右上角菜单栏低占用常驻，不占据 Dock 位置。"
+            badge="动态 Dock"
           />
           <GlassDivider />
           <SettingRow

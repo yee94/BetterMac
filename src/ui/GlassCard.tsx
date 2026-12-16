@@ -21,7 +21,7 @@ export function GlassCard(props: GlassCardProps) {
       case "success":
         return { bg: p.successSoft, fg: p.success };
       case "warning":
-        return { bg: p.warningSoft, fg: p.warning };
+        return { bg: p.warningSoft, fg: p.textSecondary };
       case "accent":
         return { bg: p.accentSoft, fg: p.accent };
       default:

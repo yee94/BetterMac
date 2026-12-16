@@ -55,6 +55,10 @@ struct GroupFrame {
     label: String,
 }
 
+/// Comfortable sticky window (ms) after releasing the leader key inside a group
+/// so users can trigger `Space + F` (release) -> pause -> `D` effortlessly.
+pub const GROUP_WAITING_TIMEOUT_MS: u64 = 2200;
+
 #[derive(Debug, Clone)]
 enum Phase {
     /// No leader key is held.
@@ -84,6 +88,13 @@ enum Phase {
         leader_down_at: Instant,
         is_modifier: bool,
         triggered_any: bool,
+        hud_shown: bool,
+    },
+    /// User entered a group (e.g. `Space + F`) and then released the leader key before picking a child key (`D`).
+    /// Keeps the group active & HUD visible for `GROUP_WAITING_TIMEOUT_MS` so `F` [gap] `D` works naturally;
+    /// cancels cleanly on `Esc`, mouse click, timeout, or any unbound key (passing unbound keys straight through).
+    GroupWaiting {
+        entered_at: Instant,
         hud_shown: bool,
     },
     /// Leader key was passed through as a normal key (e.g., Space+Drag canvas pan, typing flush, or Esc cancel).
@@ -139,7 +150,30 @@ impl QuickLauncherMachine {
     }
 
     pub fn is_hud_visible(&self) -> bool {
-        matches!(self.phase, Phase::Holding { hud_shown: true, .. })
+        matches!(
+            self.phase,
+            Phase::Holding {
+                hud_shown: true,
+                ..
+            } | Phase::GroupWaiting {
+                hud_shown: true,
+                ..
+            }
+        )
+    }
+
+    pub fn swallowed_keys_count(&self) -> usize {
+        self.swallowed_trigger_keys.len()
+    }
+
+    /// Sync the latest normal-typing timestamp captured on the lock-free hot path.
+    pub fn sync_last_typing_at(&mut self, at: Option<Instant>) {
+        if let Some(ts) = at {
+            match self.last_typing_at {
+                Some(prev) if prev >= ts => {}
+                _ => self.last_typing_at = Some(ts),
+            }
+        }
     }
 
     pub fn active_group_path(&self) -> Vec<String> {
@@ -306,13 +340,43 @@ impl QuickLauncherMachine {
                     }
                 }
             }
+            Phase::GroupWaiting {
+                entered_at,
+                hud_shown,
+            } => {
+                let elapsed_ms = now.saturating_duration_since(*entered_at).as_millis() as u64;
+                if elapsed_ms >= GROUP_WAITING_TIMEOUT_MS {
+                    let was_hud = *hud_shown;
+                    self.phase = Phase::Idle;
+                    if !self.group_stack.is_empty() {
+                        self.group_stack.clear();
+                        effects.push(self.group_state_effect());
+                    }
+                    if was_hud {
+                        effects.push(LauncherEffect::SetHudVisible(false));
+                    }
+                }
+            }
             Phase::Idle | Phase::PassedThrough { .. } => {}
         }
         effects
     }
 
-    /// Notify that a mouse button was pressed while Space may be held (e.g., Space+Drag canvas pan).
+    /// Notify that a mouse button was pressed while Space may be held (e.g., Space+Drag canvas pan)
+    /// or while waiting for a sticky group child key.
     pub fn on_mouse_down(&mut self, cfg: &LauncherConfig) -> Vec<LauncherEffect> {
+        if let Phase::GroupWaiting { hud_shown, .. } = self.phase {
+            self.phase = Phase::Idle;
+            let mut effects = Vec::new();
+            if !self.group_stack.is_empty() {
+                self.group_stack.clear();
+                effects.push(self.group_state_effect());
+            }
+            if hud_shown {
+                effects.push(LauncherEffect::SetHudVisible(false));
+            }
+            return effects;
+        }
         if !cfg.allow_space_mouse_pan || cfg.leader_key != LeaderKeyKind::Space {
             return Vec::new();
         }
@@ -443,7 +507,7 @@ impl QuickLauncherMachine {
                     Phase::Holding { .. } | Phase::Deciding { .. } => {
                         return LauncherDecision::consume(Vec::new());
                     }
-                    Phase::PassedThrough { .. } | Phase::Idle => {
+                    Phase::PassedThrough { .. } | Phase::Idle | Phase::GroupWaiting { .. } => {
                         return LauncherDecision::pass();
                     }
                 }
@@ -455,6 +519,9 @@ impl QuickLauncherMachine {
                 .map(|t| now.saturating_duration_since(t))
                 .unwrap_or(Duration::from_secs(10));
             let mut effects = Vec::new();
+            if self.is_hud_visible() {
+                effects.push(LauncherEffect::SetHudVisible(false));
+            }
             if !self.group_stack.is_empty() {
                 self.group_stack.clear();
                 effects.push(self.group_state_effect());
@@ -477,8 +544,9 @@ impl QuickLauncherMachine {
             return LauncherDecision::pass();
         }
 
-        // 3. Escape (keycode 53) cancels the entire active leader session immediately.
+        // 3. Escape (keycode 53) cancels the entire active leader / group-waiting session immediately.
         if key_code == 53 {
+            let was_group_waiting = matches!(self.phase, Phase::GroupWaiting { .. });
             let mut effects = Vec::new();
             if !self.group_stack.is_empty() {
                 self.group_stack.clear();
@@ -487,10 +555,14 @@ impl QuickLauncherMachine {
             if self.is_hud_visible() {
                 effects.push(LauncherEffect::SetHudVisible(false));
             }
-            let swallow_leader_release = !cfg.leader_key.is_modifier_key();
-            self.phase = Phase::PassedThrough {
-                swallow_release: swallow_leader_release,
-            };
+            if was_group_waiting {
+                self.phase = Phase::Idle;
+            } else {
+                let swallow_leader_release = !cfg.leader_key.is_modifier_key();
+                self.phase = Phase::PassedThrough {
+                    swallow_release: swallow_leader_release,
+                };
+            }
             self.swallowed_trigger_keys.push(key_code);
             return LauncherDecision::consume(effects);
         }
@@ -500,13 +572,28 @@ impl QuickLauncherMachine {
             return LauncherDecision::consume(Vec::new());
         }
 
-        // 5. Backspace (keycode 51) inside a group navigates back up one level (or root).
-        if key_code == 51 && matches!(self.phase, Phase::Holding { .. }) {
+        // 5. Backspace (keycode 51) inside a group navigates back up one level (or exits sticky wait).
+        if key_code == 51 && matches!(self.phase, Phase::Holding { .. } | Phase::GroupWaiting { .. }) {
             self.swallowed_trigger_keys.push(key_code);
             let mut effects = Vec::new();
             if !self.group_stack.is_empty() {
                 self.group_stack.pop();
                 effects.push(self.group_state_effect());
+            }
+            if let Phase::GroupWaiting {
+                entered_at,
+                hud_shown,
+            } = &mut self.phase
+            {
+                if self.group_stack.is_empty() {
+                    let was_hud = *hud_shown;
+                    self.phase = Phase::Idle;
+                    if was_hud {
+                        effects.push(LauncherEffect::SetHudVisible(false));
+                    }
+                } else {
+                    *entered_at = now;
+                }
             }
             return LauncherDecision::consume(effects);
         }
@@ -675,6 +762,62 @@ impl QuickLauncherMachine {
                     LauncherDecision::consume(Vec::new())
                 }
             }
+            Phase::GroupWaiting { hud_shown, .. } => {
+                // If the user holds Cmd/Ctrl/Opt (e.g. Cmd+C) or presses an unbound key,
+                // cancel sticky group waiting immediately and pass the key straight through!
+                if !has_command_ctrl_opt(flags) {
+                    if let Some(b) = binding {
+                        self.swallowed_trigger_keys.push(key_code);
+                        if b.action_type == LauncherActionType::Group {
+                            self.group_stack.push(GroupFrame {
+                                id: b.id.clone(),
+                                key: b.key.clone(),
+                                label: b.label.clone(),
+                            });
+                            let show_hud = cfg.show_hud;
+                            self.phase = Phase::GroupWaiting {
+                                entered_at: now,
+                                hud_shown: show_hud,
+                            };
+                            let mut effects = vec![self.group_state_effect()];
+                            if show_hud && !hud_shown {
+                                effects.push(LauncherEffect::SetHudVisible(true));
+                            }
+                            return LauncherDecision::consume(effects);
+                        } else {
+                            let mut effects = Vec::new();
+                            if !self.group_stack.is_empty() {
+                                self.group_stack.clear();
+                                effects.push(self.group_state_effect());
+                            }
+                            if hud_shown {
+                                effects.push(LauncherEffect::SetHudVisible(false));
+                            }
+                            self.phase = Phase::Idle;
+                            effects.push(LauncherEffect::Trigger(b));
+                            return LauncherDecision::consume(effects);
+                        }
+                    }
+                }
+
+                // Unbound or modified key -> cancel group cleanly and pass through untouched.
+                let mut effects = Vec::new();
+                if !self.group_stack.is_empty() {
+                    self.group_stack.clear();
+                    effects.push(self.group_state_effect());
+                }
+                if hud_shown {
+                    effects.push(LauncherEffect::SetHudVisible(false));
+                }
+                if !has_command_ctrl_opt(flags) && !is_autorepeat {
+                    self.last_typing_at = Some(now);
+                }
+                self.phase = Phase::Idle;
+                LauncherDecision {
+                    consume: false,
+                    effects,
+                }
+            }
             other => {
                 self.phase = other;
                 LauncherDecision::pass()
@@ -738,6 +881,28 @@ impl QuickLauncherMachine {
         cfg: &LauncherConfig,
     ) -> LauncherDecision {
         let prev = std::mem::replace(&mut self.phase, Phase::Idle);
+
+        // If user entered a group (e.g. `Space + F`) and releases the leader key before picking a child,
+        // keep the group open in `GroupWaiting` so `Space+F` (release) -> gap -> `D` works seamlessly!
+        if let Phase::Holding {
+            hud_shown,
+            is_modifier,
+            triggered_any: false,
+            ..
+        } = prev
+        {
+            if !self.group_stack.is_empty() {
+                self.phase = Phase::GroupWaiting {
+                    entered_at: now,
+                    hud_shown,
+                };
+                return LauncherDecision {
+                    consume: !is_modifier,
+                    effects: Vec::new(),
+                };
+            }
+        }
+
         let mut group_clear_effects = Vec::new();
         if !self.group_stack.is_empty() {
             self.group_stack.clear();
@@ -745,7 +910,7 @@ impl QuickLauncherMachine {
         }
 
         match prev {
-            Phase::Idle => LauncherDecision::pass(),
+            Phase::Idle | Phase::GroupWaiting { .. } => LauncherDecision::pass(),
             Phase::PassedThrough { swallow_release } => LauncherDecision {
                 consume: swallow_release,
                 effects: group_clear_effects,
@@ -1399,5 +1564,107 @@ mod tests {
         let up = sm.on_flags_changed(61, 0, t0 + Duration::from_millis(140), &cfg);
         assert!(!up.consume);
         assert!(!sm.is_leader_active());
+    }
+
+    #[test]
+    fn sticky_group_f_gap_d_works_after_releasing_space() {
+        let mut sm = QuickLauncherMachine::default();
+        let cfg = group_cfg();
+        let t0 = Instant::now();
+
+        // Hold Space + F, then release F AND release Space (user pauses before pressing D)
+        assert!(sm.on_key_down(49, 0, false, t0, &cfg).consume);
+        assert!(sm
+            .on_key_down(3, 0, false, t0 + Duration::from_millis(40), &cfg)
+            .consume);
+        let f_up = sm.on_key_up(3, t0 + Duration::from_millis(75), &cfg);
+        assert!(f_up.consume);
+        assert_eq!(sm.active_group_path(), vec!["bind-f"]);
+        assert!(sm.is_hud_visible());
+
+        // Release Space -> enters GroupWaiting, HUD stays visible!
+        let sp_up = sm.on_key_up(49, t0 + Duration::from_millis(110), &cfg);
+        assert!(sp_up.consume);
+        assert!(sm.is_leader_active());
+        assert!(sm.is_hud_visible());
+        assert_eq!(sm.active_group_path(), vec!["bind-f"]);
+
+        // Pause 450ms (gap), then press D -> opens Downloads & hides HUD!
+        let d_down = sm.on_key_down(2, 0, false, t0 + Duration::from_millis(560), &cfg);
+        assert!(d_down.consume);
+        assert!(!sm.is_leader_active());
+        assert!(!sm.is_hud_visible());
+        assert!(sm.active_group_path().is_empty());
+        assert!(d_down.effects.iter().any(|e| matches!(
+            e,
+            LauncherEffect::Trigger(b) if b.key == "D" && b.target == "~/Downloads"
+        )));
+        assert!(d_down.effects.contains(&LauncherEffect::SetHudVisible(false)));
+
+        // D KeyUp is cleanly swallowed
+        let d_up = sm.on_key_up(2, t0 + Duration::from_millis(600), &cfg);
+        assert!(d_up.consume);
+        assert!(d_up.effects.is_empty());
+    }
+
+    #[test]
+    fn sticky_group_unbound_key_passes_through_and_timeout_clears_group() {
+        let cfg = group_cfg();
+        let t0 = Instant::now();
+
+        // Case 1: Unbound key 'X' (keyCode 7) during GroupWaiting cancels group & passes X through
+        let mut sm = QuickLauncherMachine::default();
+        assert!(sm.on_key_down(49, 0, false, t0, &cfg).consume);
+        assert!(sm
+            .on_key_down(3, 0, false, t0 + Duration::from_millis(150), &cfg)
+            .consume);
+        assert!(sm.on_key_up(49, t0 + Duration::from_millis(190), &cfg).consume);
+        assert!(sm.is_hud_visible());
+
+        let x_down = sm.on_key_down(7, 0, false, t0 + Duration::from_millis(320), &cfg);
+        assert!(!x_down.consume, "unbound key must never block normal typing");
+        assert!(!sm.is_hud_visible());
+        assert!(sm.active_group_path().is_empty());
+        assert!(x_down.effects.contains(&LauncherEffect::SetHudVisible(false)));
+
+        // Case 2: Timeout expires cleanly after GROUP_WAITING_TIMEOUT_MS
+        let mut sm2 = QuickLauncherMachine::default();
+        assert!(sm2.on_key_down(49, 0, false, t0, &cfg).consume);
+        assert!(sm2
+            .on_key_down(3, 0, false, t0 + Duration::from_millis(150), &cfg)
+            .consume);
+        assert!(sm2.on_key_up(49, t0 + Duration::from_millis(190), &cfg).consume);
+        let expired = sm2.on_tick(
+            t0 + Duration::from_millis(190 + GROUP_WAITING_TIMEOUT_MS + 50),
+            &cfg,
+        );
+        assert!(!sm2.is_leader_active());
+        assert!(!sm2.is_hud_visible());
+        assert!(sm2.active_group_path().is_empty());
+        assert!(expired.contains(&LauncherEffect::SetHudVisible(false)));
+    }
+
+    #[test]
+    fn normal_typing_hot_path_throughput_stays_sub_microsecond() {
+        let mut sm = QuickLauncherMachine::default();
+        let cfg = group_cfg();
+        let base = Instant::now();
+        let start = Instant::now();
+        // Simulate 10,000 normal typing keystrokes (down + up)
+        let keys = [0_u16, 1, 2, 3, 4, 5, 11, 14, 15, 17];
+        for i in 0..10_000_u64 {
+            let k = keys[(i as usize) % keys.len()];
+            let ts = base + Duration::from_millis(i * 40);
+            let d1 = sm.on_key_down(k, 0, false, ts, &cfg);
+            assert!(!d1.consume);
+            let d2 = sm.on_key_up(k, ts + Duration::from_millis(20), &cfg);
+            assert!(!d2.consume);
+        }
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(100),
+            "20,000 normal typing events should complete well under 100ms, took {:?}",
+            elapsed
+        );
     }
 }

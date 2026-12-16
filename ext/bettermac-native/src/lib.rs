@@ -57,6 +57,19 @@ impl BetterMacEngine {
         serde_json::to_string(&hud).unwrap_or_else(|_| "{}".to_owned())
     }
 
+    /// Single atomic counter incremented whenever HUD visibility, group stack, or trigger changes.
+    /// Allows JS polling to skip JSON serialization/parsing completely while idle (0 allocs).
+    pub fn get_hud_version() -> u64 {
+        #[cfg(target_os = "macos")]
+        {
+            macos::engine::BetterMacRuntime::shared().hud_version()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            0
+        }
+    }
+
     /// Immediately execute a JSON-encoded `LauncherBinding` (for testing shortcuts from the UI).
     pub fn trigger_launcher_binding_json(binding_json: String) -> bool {
         let Ok(binding) = serde_json::from_str::<LauncherBinding>(&binding_json) else {
@@ -149,7 +162,9 @@ impl BetterMacEngine {
     pub fn set_system_drag_gesture(enabled: bool) -> bool {
         #[cfg(target_os = "macos")]
         {
-            macos::accessibility::set_system_drag_gesture(enabled)
+            let ok = macos::accessibility::set_system_drag_gesture(enabled);
+            macos::engine::BetterMacRuntime::shared().invalidate_system_drag_cache();
+            ok
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -174,6 +189,19 @@ impl BetterMacEngine {
         #[cfg(not(target_os = "macos"))]
         let apps: Vec<RunningAppInfo> = Vec::new();
         serde_json::to_string(&apps).unwrap_or_else(|_| "[]".to_owned())
+    }
+
+    /// Dynamically toggle the macOS Dock icon (`Regular` when settings window is open, `Accessory` when hidden).
+    pub fn set_dock_icon_visible(visible: bool) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            macos::accessibility::set_dock_icon_visible(visible)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = visible;
+            false
+        }
     }
 
     /// Cleanly stop event taps and restore system pointer settings.
@@ -283,6 +311,10 @@ mod tests {
         let hud_json = BetterMacEngine::get_hud_state_json();
         let hud_val: serde_json::Value = serde_json::from_str(&hud_json).expect("valid hud json");
         assert!(hud_val["activeGroupPath"].is_array());
+
+        let v1 = BetterMacEngine::get_hud_version();
+        let v2 = BetterMacEngine::get_hud_version();
+        assert_eq!(v1, v2, "idle HUD version must remain stable for zero-alloc JS polling");
         assert!(hud_val["breadcrumb"].is_array());
 
         let status_json = BetterMacEngine::get_status_json();

@@ -81,6 +81,62 @@ pub fn set_system_drag_gesture(enabled: bool) -> bool {
         .unwrap_or(false)
 }
 
+/// Show (`Regular` policy) or hide (`Accessory` policy) the macOS Dock icon dynamically.
+/// Safe to invoke from any thread and no-op in headless test processes without an `NSApplication`.
+pub fn set_dock_icon_visible(visible: bool) -> bool {
+    unsafe {
+        if pthread_main_np() != 0 {
+            apply_dock_icon_policy_on_main(visible)
+        } else {
+            let ctx = Box::into_raw(Box::new(visible)) as *mut c_void;
+            dispatch_async_f(ptr::addr_of_mut!(_dispatch_main_q), ctx, dock_policy_trampoline);
+            true
+        }
+    }
+}
+
+unsafe extern "C" fn dock_policy_trampoline(ctx: *mut c_void) {
+    if ctx.is_null() {
+        return;
+    }
+    let visible = unsafe { *Box::from_raw(ctx as *mut bool) };
+    unsafe {
+        let _ = apply_dock_icon_policy_on_main(visible);
+    }
+}
+
+unsafe fn apply_dock_icon_policy_on_main(visible: bool) -> bool {
+    let _pool = AutoreleasePool::new();
+    let app = unsafe { NSApp };
+    if app.is_null() {
+        return false;
+    }
+    // NSApplicationActivationPolicyRegular = 0, NSApplicationActivationPolicyAccessory = 1
+    let target_policy: isize = if visible { 0 } else { 1 };
+    unsafe {
+        let sel_get = sel_registerName(c"activationPolicy".as_ptr());
+        let msg_get: extern "C" fn(*mut c_void, *mut c_void) -> isize =
+            std::mem::transmute(objc_msgSend as *const ());
+        let current = msg_get(app, sel_get);
+
+        let mut ok = true;
+        if current != target_policy {
+            let sel_set = sel_registerName(c"setActivationPolicy:".as_ptr());
+            let msg_set: extern "C" fn(*mut c_void, *mut c_void, isize) -> bool =
+                std::mem::transmute(objc_msgSend as *const ());
+            ok = msg_set(app, sel_set, target_policy);
+
+            if visible && ok {
+                let sel_activate = sel_registerName(c"activateIgnoringOtherApps:".as_ptr());
+                let msg_activate: extern "C" fn(*mut c_void, *mut c_void, bool) =
+                    std::mem::transmute(objc_msgSend as *const ());
+                msg_activate(app, sel_activate, true);
+            }
+        }
+        ok
+    }
+}
+
 /// Resolve bundle identifier for a given process ID via `NSRunningApplication`.
 pub fn bundle_id_for_pid(pid: i32) -> Option<String> {
     let _pool = AutoreleasePool::new();
@@ -333,9 +389,37 @@ pub struct AxWindow {
 }
 
 // SAFETY: AXUIElementRef is thread-safe for Accessibility IPC calls in macOS.
+// `suspend_enhanced_ui` runs before wrapping in `Arc<AxWindow>`, all `&self`
+// methods perform only thread-safe AX IPC, and `restore_enhanced_ui` runs
+// exclusively inside `Drop::drop(&mut self)` once the final `Arc` is dropped.
 unsafe impl Send for AxWindow {}
+unsafe impl Sync for AxWindow {}
 
 impl AxWindow {
+    /// Lightweight lookup of the owning application's bundle ID beneath `(x, y)`
+    /// without allocating an `AXUIElementCreateApplication` handle.
+    pub fn bundle_id_under_cursor(x: f64, y: f64) -> Option<String> {
+        unsafe {
+            let sys = AXUIElementCreateSystemWide();
+            if sys.is_null() {
+                return None;
+            }
+            let mut elem: AXUIElementRef = ptr::null_mut();
+            let err = AXUIElementCopyElementAtPosition(sys, x as f32, y as f32, &mut elem);
+            CFRelease(sys as CFTypeRef);
+            if err != kAXErrorSuccess || elem.is_null() {
+                return None;
+            }
+            let mut pid: i32 = 0;
+            let ok = AXUIElementGetPid(elem, &mut pid) == kAXErrorSuccess && pid > 0;
+            CFRelease(elem as CFTypeRef);
+            if !ok {
+                return None;
+            }
+            bundle_id_for_pid(pid)
+        }
+    }
+
     /// Locate the window currently beneath screen point `(x, y)`.
     pub fn under_cursor(x: f64, y: f64) -> Option<Self> {
         unsafe {
@@ -565,6 +649,7 @@ mod tests {
         let _ax = is_trusted();
         let _im = is_input_monitoring_granted();
         let _drag = get_system_drag_gesture();
+        let _dock = set_dock_icon_visible(false);
     }
 
     #[test]

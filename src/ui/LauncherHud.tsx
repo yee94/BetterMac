@@ -106,23 +106,23 @@ function HudTargetIcon(props: { binding: LauncherBinding }) {
       case "folder":
         return {
           icon: "folder",
-          bg: p.isDark ? "rgba(56, 189, 248, 0.14)" : "rgba(14, 165, 233, 0.11)",
-          border: p.isDark ? "rgba(56, 189, 248, 0.28)" : "rgba(14, 165, 233, 0.24)",
-          fg: p.isDark ? "#38BDF8" : "#0284C7",
+          bg: p.isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(24, 24, 27, 0.07)",
+          border: p.isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(24, 24, 27, 0.15)",
+          fg: p.isDark ? "#E4E4E7" : "#27272A",
         };
       case "url":
         return {
           icon: "globe",
-          bg: p.isDark ? "rgba(45, 212, 191, 0.14)" : "rgba(13, 148, 136, 0.10)",
-          border: p.isDark ? "rgba(45, 212, 191, 0.28)" : "rgba(13, 148, 136, 0.22)",
-          fg: p.isDark ? "#2DD4BF" : "#0D9488",
+          bg: p.isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(24, 24, 27, 0.06)",
+          border: p.isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(24, 24, 27, 0.14)",
+          fg: p.isDark ? "#D4D4D8" : "#3F3F46",
         };
       case "command":
         return {
           icon: "terminal",
-          bg: p.isDark ? "rgba(167, 139, 250, 0.15)" : "rgba(124, 58, 237, 0.10)",
-          border: p.isDark ? "rgba(167, 139, 250, 0.30)" : "rgba(124, 58, 237, 0.22)",
-          fg: p.isDark ? "#C4B5FD" : "#7C3AED",
+          bg: p.isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(24, 24, 27, 0.06)",
+          border: p.isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(24, 24, 27, 0.14)",
+          fg: p.isDark ? "#D4D4D8" : "#3F3F46",
         };
       default:
         return {
@@ -573,7 +573,7 @@ export function LauncherHud() {
             </View>
           </If>
           <Text style={{ fontSize: 11, fontWeight: "500", color: pal().textMuted }}>
-            按住先导键连续直达
+            {inSubgroup() ? "支持松手后间隔按子键" : "按住先导键或分组间隔直达"}
           </Text>
         </View>
       </View>

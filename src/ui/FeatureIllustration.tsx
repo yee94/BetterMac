@@ -1,4 +1,5 @@
 import { effect, Image, signal, untracked, View, type ViewStyle } from "nsh";
+import { settingsWindowVisible } from "../state/store";
 import { isDarkMode } from "../theme/tokens";
 
 export type IllustrationName =
@@ -91,36 +92,36 @@ interface FlatPalette {
 function flatPalette(dark: boolean): FlatPalette {
   if (dark) {
     return {
-      line: "rgba(226, 232, 240, 0.24)",
-      lineSoft: "rgba(226, 232, 240, 0.11)",
-      fill: "rgba(255, 255, 255, 0.048)",
-      fillMuted: "rgba(255, 255, 255, 0.022)",
-      ink: "rgba(241, 245, 249, 0.86)",
-      inkSoft: "rgba(148, 163, 184, 0.56)",
-      accent: "#7AA8F8",
-      accentFill: "rgba(122, 168, 248, 0.12)",
-      accentLine: "rgba(122, 168, 248, 0.50)",
-      mint: "#5CC6A2",
-      mintFill: "rgba(92, 198, 162, 0.12)",
-      mintLine: "rgba(92, 198, 162, 0.48)",
+      line: "rgba(255, 255, 255, 0.20)",
+      lineSoft: "rgba(255, 255, 255, 0.095)",
+      fill: "rgba(255, 255, 255, 0.04)",
+      fillMuted: "rgba(255, 255, 255, 0.018)",
+      ink: "rgba(244, 244, 245, 0.88)",
+      inkSoft: "rgba(161, 161, 170, 0.56)",
+      accent: "#E4E4E7",
+      accentFill: "rgba(255, 255, 255, 0.085)",
+      accentLine: "rgba(244, 244, 245, 0.44)",
+      mint: "#6BC4A6",
+      mintFill: "rgba(107, 196, 166, 0.10)",
+      mintLine: "rgba(107, 196, 166, 0.46)",
       amber: "#EAB354",
-      amberFill: "rgba(234, 179, 84, 0.12)",
-      amberLine: "rgba(234, 179, 84, 0.48)",
+      amberFill: "rgba(234, 179, 84, 0.11)",
+      amberLine: "rgba(234, 179, 84, 0.46)",
       rose: "#E58094",
-      roseFill: "rgba(229, 128, 148, 0.12)",
-      roseLine: "rgba(229, 128, 148, 0.48)",
+      roseFill: "rgba(229, 128, 148, 0.11)",
+      roseLine: "rgba(229, 128, 148, 0.46)",
     };
   }
   return {
-    line: "rgba(15, 23, 42, 0.17)",
-    lineSoft: "rgba(15, 23, 42, 0.085)",
+    line: "rgba(24, 24, 27, 0.16)",
+    lineSoft: "rgba(24, 24, 27, 0.08)",
     fill: "rgba(255, 255, 255, 0.84)",
-    fillMuted: "rgba(15, 23, 42, 0.032)",
-    ink: "#334155",
-    inkSoft: "#94A3B8",
-    accent: "#3B6FD8",
-    accentFill: "rgba(59, 111, 216, 0.085)",
-    accentLine: "rgba(59, 111, 216, 0.44)",
+    fillMuted: "rgba(24, 24, 27, 0.03)",
+    ink: "#27272A",
+    inkSoft: "#A1A1AA",
+    accent: "#27272A",
+    accentFill: "rgba(24, 24, 27, 0.07)",
+    accentLine: "rgba(24, 24, 27, 0.40)",
     mint: "#2F9E77",
     mintFill: "rgba(47, 158, 119, 0.085)",
     mintLine: "rgba(47, 158, 119, 0.44)",
@@ -613,11 +614,13 @@ function stateCacheKey(name: IllustrationName, dark: boolean, s: IllustrationSta
 
 function buildArt(name: IllustrationName, dark: boolean, s: IllustrationState): { uri: string; w: number; h: number } {
   const p = flatPalette(dark);
-  const ready = s.ready !== false;
-  const primaryColor = ready ? p.accent : p.amber;
-  const primaryFill = ready ? p.accentFill : p.amberFill;
-  const primaryLine = ready ? p.accentLine : p.amberLine;
-  const toneKey = ready ? "accent" : "amber";
+  // Keep editorial illustrations in clean monochrome platinum/slate regardless of permission state
+  // so unauthorized UI never turns brown/muddy.
+  const ready = true;
+  const primaryColor = p.accent;
+  const primaryFill = p.accentFill;
+  const primaryLine = p.accentLine;
+  const toneKey = "accent" as const;
 
   switch (name) {
     case "hero-workspace": {
@@ -1322,6 +1325,7 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
   };
 
   effect(() => {
+    if (!settingsWindowVisible()) return;
     const ms = stepIntervalMs();
     const id = setInterval(() => {
       tick.set((untracked(tick) + 1) % 60);
@@ -1343,11 +1347,11 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
     return { scale, w: artW * scale, h: artH * scale };
   };
 
-  const ready = () => st().ready !== false;
-  const accent = () => (ready() ? pal().accent : pal().amber);
-  const accentFill = () => (ready() ? pal().accentFill : pal().amberFill);
-  const accentLine = () => (ready() ? pal().accentLine : pal().amberLine);
-  const mint = () => (ready() ? pal().mint : pal().amber);
+  const ready = () => true;
+  const accent = () => pal().accent;
+  const accentFill = () => pal().accentFill;
+  const accentLine = () => pal().accentLine;
+  const mint = () => pal().mint;
 
   return (
     <View

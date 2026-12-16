@@ -52,9 +52,9 @@ export function OverviewPage() {
       return { bg: p.successSoft, dot: p.success, fg: p.success, text: "引擎运行中" };
     }
     return {
-      bg: p.warningSoft,
+      bg: p.controlBg,
       dot: p.warning,
-      fg: p.warning,
+      fg: p.textSecondary,
       text: st().accessibilityTrusted ? "事件钩子未就绪" : "待授权",
     };
   };
@@ -83,7 +83,9 @@ export function OverviewPage() {
     const l = cfg().launcher;
     const count = l.bindings.filter((b) => b.enabled).length;
     const keyLabel = l.leaderKey === "space" ? "Space" : formatLeaderKey(l.leaderKey);
-    return `${keyLabel} + 字母 · ${count} 项直达`;
+    return hasLauncherGroups()
+      ? `${keyLabel} + 字母 · 含 F → D 分组`
+      : `${keyLabel} + 字母 · ${count} 项直达`;
   };
 
   const windowRuntime = () => getModuleRuntimeState("window");
@@ -210,8 +212,6 @@ export function OverviewPage() {
                 ? "已获得辅助功能信任，但底层 CGEventTap 尚未活跃。可刷新状态或在系统设置中重新勾选 BetterMac。"
                 : "辅助功能已授权，开启输入监控可确保全局按键与鼠标事件监听在所有场景下稳定触发。"
           }
-          badge={!st().accessibilityTrusted || !st().tapRunning ? "待授权" : "建议授权"}
-          badgeTone="warning"
           headerRight={
             <GlassButton label="刷新状态" compact onPress={refreshStatus} />
           }
@@ -409,7 +409,7 @@ function PermissionRow(props: {
               style={{
                 fontSize: 10.5,
                 fontWeight: "600",
-                color: props.granted ? pal().success : pal().warning,
+                color: props.granted ? pal().success : pal().textSecondary,
               }}
             >
               {props.statusText}
@@ -452,15 +452,15 @@ function CapabilityTile(props: {
       return { dot: p.success, fg: p.success, bg: p.successSoft, text: "已生效" };
     }
     if (props.runtimeState === "needsAuth") {
-      return { dot: p.warning, fg: p.warning, bg: p.warningSoft, text: "待授权" };
+      return { dot: p.warning, fg: p.textSecondary, bg: p.controlBg, text: "待授权" };
     }
     return { dot: p.textMuted, fg: p.textMuted, bg: p.controlBg, text: "已暂停" };
   };
 
   const stageOpacity = () => {
     if (props.runtimeState === "active") return 1;
-    if (props.runtimeState === "needsAuth") return 0.62;
-    return 0.42;
+    if (props.runtimeState === "needsAuth") return 0.9;
+    return 0.44;
   };
 
   return (
@@ -573,7 +573,7 @@ function MetricCell(props: { label: string; value: string; tone: "success" | "wa
   const valueColor = () => {
     const p = pal();
     if (props.tone === "success") return p.success;
-    if (props.tone === "warning") return p.warning;
+    if (props.tone === "warning") return p.textSecondary;
     return p.textPrimary;
   };
   return (

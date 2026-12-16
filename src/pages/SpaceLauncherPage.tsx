@@ -124,23 +124,23 @@ function BindingIconBadge(props: { binding: LauncherBinding; size?: number }) {
       case "folder":
         return {
           icon: "folder",
-          bg: p.isDark ? "rgba(56, 189, 248, 0.14)" : "rgba(14, 165, 233, 0.11)",
-          border: p.isDark ? "rgba(56, 189, 248, 0.28)" : "rgba(14, 165, 233, 0.24)",
-          fg: p.isDark ? "#38BDF8" : "#0284C7",
+          bg: p.isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(24, 24, 27, 0.07)",
+          border: p.isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(24, 24, 27, 0.15)",
+          fg: p.isDark ? "#E4E4E7" : "#27272A",
         };
       case "url":
         return {
           icon: "globe",
-          bg: p.isDark ? "rgba(45, 212, 191, 0.14)" : "rgba(13, 148, 136, 0.10)",
-          border: p.isDark ? "rgba(45, 212, 191, 0.28)" : "rgba(13, 148, 136, 0.22)",
-          fg: p.isDark ? "#2DD4BF" : "#0D9488",
+          bg: p.isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(24, 24, 27, 0.06)",
+          border: p.isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(24, 24, 27, 0.14)",
+          fg: p.isDark ? "#D4D4D8" : "#3F3F46",
         };
       case "command":
         return {
           icon: "terminal",
-          bg: p.isDark ? "rgba(167, 139, 250, 0.15)" : "rgba(124, 58, 237, 0.10)",
-          border: p.isDark ? "rgba(167, 139, 250, 0.30)" : "rgba(124, 58, 237, 0.22)",
-          fg: p.isDark ? "#C4B5FD" : "#7C3AED",
+          bg: p.isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(24, 24, 27, 0.06)",
+          border: p.isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(24, 24, 27, 0.14)",
+          fg: p.isDark ? "#D4D4D8" : "#3F3F46",
         };
       default:
         return {
@@ -437,8 +437,6 @@ export function SpaceLauncherPage() {
               gap: 14,
               paddingHorizontal: 16,
               paddingVertical: 13,
-              backgroundColor: pal().warningSoft,
-              borderColor: pal().warning,
             },
           ]}
         >
@@ -628,13 +626,13 @@ export function SpaceLauncherPage() {
       {/* Shortcut bindings card */}
       <GlassCard
         title="按键直达映射"
-        subtitle="支持单键直达应用/目录，也支持创建「分组」实现两级连按（例如按住空格后依次按 F → D 打开下载目录）。"
+        subtitle="支持单键直达常用应用，也支持「分组」两级间隔触发（例如按住 Space + F 进入目录分组，保持按住或松手后间隔再按 D 打开下载目录）。"
         badge={
           runtimeState() === "needsAuth"
             ? `待授权 · ${l().bindings.filter((b) => b.enabled).length} 项配置`
             : `${l().bindings.filter((b) => b.enabled).length} 项映射`
         }
-        badgeTone={runtimeState() === "needsAuth" ? "warning" : "accent"}
+        badgeTone="accent"
         headerRight={
           <GlassButton
             label={editorOpen() ? (editingBindingId() ? "取消编辑" : "取消新增") : "新增快捷键"}

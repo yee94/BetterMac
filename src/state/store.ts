@@ -197,6 +197,22 @@ export const DEFAULT_LAUNCHER_BINDINGS: LauncherBinding[] = [
     enabled: true,
   },
   {
+    id: "bind-w",
+    key: "W",
+    label: "微信",
+    actionType: "app",
+    target: "com.tencent.xinWeChat",
+    enabled: true,
+  },
+  {
+    id: "bind-c",
+    key: "C",
+    label: "Chrome",
+    actionType: "app",
+    target: "com.google.Chrome",
+    enabled: true,
+  },
+  {
     id: "bind-n",
     key: "N",
     label: "备忘录",
@@ -311,6 +327,7 @@ export const status = signal<EngineStatus>(INITIAL_STATUS);
 export const hudState = signal<LauncherHudState>(INITIAL_HUD_STATE);
 export const hudPreviewOpen = signal(false);
 export const hudPreviewGroupPath = signal<string[]>([]);
+export const settingsWindowVisible = signal(true);
 export const targetIcons = signal<Record<string, string>>({});
 export const runningApps = signal<RunningAppInfo[]>([]);
 export const installedApps = signal<RunningAppInfo[]>([]);
@@ -373,8 +390,57 @@ function stringArrayEqual(a: string[], b: string[]): boolean {
   return true;
 }
 
+function isUnmodifiedLegacyDefaultBindings(list: LauncherBinding[]): boolean {
+  // Exact legacy v1 flat factory defaults (S Safari, F Finder, T Terminal, N Notes, D Downloads)
+  if (list.length === 5) {
+    const v1: readonly [string, string, LauncherActionType, string][] = [
+      ["bind-s", "S", "app", "com.apple.Safari"],
+      ["bind-f", "F", "app", "com.apple.finder"],
+      ["bind-t", "T", "app", "com.apple.Terminal"],
+      ["bind-n", "N", "app", "com.apple.Notes"],
+      ["bind-d", "D", "folder", "~/Downloads"],
+    ];
+    const matchesV1 = v1.every(([id, key, actionType, target], idx) => {
+      const b = list[idx];
+      return (
+        b.id === id &&
+        b.key.toUpperCase() === key &&
+        b.actionType === actionType &&
+        b.target === target &&
+        b.enabled &&
+        (!b.children || b.children.length === 0)
+      );
+    });
+    if (matchesV1) return true;
+  }
+
+  // Exact v2 4-item factory defaults before WeChat & Chrome were added
+  if (list.length === 4) {
+    const v2Ids = ["bind-s", "bind-f", "bind-t", "bind-n"];
+    const v2Keys = ["S", "F", "T", "N"];
+    const fGroup = list[1];
+    const fChildIds = (fGroup?.children ?? []).map((c) => c.id);
+    if (
+      list.every((b, idx) => b.id === v2Ids[idx] && b.key.toUpperCase() === v2Keys[idx] && b.enabled) &&
+      fGroup.actionType === "group" &&
+      stringArrayEqual(fChildIds, ["bind-f-finder", "bind-f-downloads", "bind-f-apps", "bind-f-desktop"])
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function mergeConfig(raw: Partial<EngineConfig> | null): EngineConfig {
   if (!raw) return structuredCloneConfig(DEFAULT_CONFIG);
+  const loadedBindings = Array.isArray(raw.launcher?.bindings)
+    ? cloneBindings(raw.launcher.bindings)
+    : cloneBindings(DEFAULT_LAUNCHER_BINDINGS);
+  const bindings = isUnmodifiedLegacyDefaultBindings(loadedBindings)
+    ? cloneBindings(DEFAULT_LAUNCHER_BINDINGS)
+    : loadedBindings;
+
   return {
     masterEnabled: raw.masterEnabled ?? DEFAULT_CONFIG.masterEnabled,
     window: {
@@ -398,9 +464,7 @@ function mergeConfig(raw: Partial<EngineConfig> | null): EngineConfig {
     launcher: {
       ...DEFAULT_CONFIG.launcher,
       ...(raw.launcher ?? {}),
-      bindings: Array.isArray(raw.launcher?.bindings)
-        ? cloneBindings(raw.launcher.bindings)
-        : cloneBindings(DEFAULT_LAUNCHER_BINDINGS),
+      bindings,
       excludedApps: Array.isArray(raw.launcher?.excludedApps)
         ? [...raw.launcher.excludedApps]
         : [],
@@ -753,8 +817,17 @@ export function refreshStatus(): void {
   }
 }
 
+let lastPolledHudVersion = -1;
+
 export function pollHudState(): void {
   try {
+    if (typeof BetterMacEngine.getHudVersion === "function") {
+      const ver = BetterMacEngine.getHudVersion();
+      if (ver === lastPolledHudVersion) {
+        return;
+      }
+      lastPolledHudVersion = ver;
+    }
     const raw = BetterMacEngine.getHudStateJson();
     const cur = hudState();
     const next = normalizeHudState(safeParseJson<Partial<LauncherHudState> | null>(raw, null), cur);
@@ -837,6 +910,16 @@ export function disableSystemDragGesture(): void {
   }
 }
 
+export function setDockIconVisible(visible: boolean): void {
+  try {
+    if (typeof BetterMacEngine.setDockIconVisible === "function") {
+      BetterMacEngine.setDockIconVisible(visible);
+    }
+  } catch (err) {
+    console.warn("BetterMac setDockIconVisible failed:", err);
+  }
+}
+
 let storeInitialized = false;
 
 export async function initializeStore(): Promise<void> {
@@ -849,8 +932,13 @@ export async function initializeStore(): Promise<void> {
   try {
     const saved = await Storage.getItem(STORAGE_KEY);
     if (saved) {
-      const merged = mergeConfig(safeParseJson<Partial<EngineConfig> | null>(saved, null));
+      const parsed = safeParseJson<Partial<EngineConfig> | null>(saved, null);
+      const merged = mergeConfig(parsed);
       config.set(merged);
+      const serialized = JSON.stringify(merged);
+      if (serialized !== saved) {
+        Storage.setItem(STORAGE_KEY, serialized).catch(() => {});
+      }
       pushConfigToNative(merged);
     } else {
       pushConfigToNative(config());
