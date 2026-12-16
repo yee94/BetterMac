@@ -1,5 +1,6 @@
 #![allow(non_upper_case_globals)]
 
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{
     AlreadyFrontAction, EngineConfig, EngineStatus, LauncherBinding, LauncherHudState,
-    MouseButtonAction, ResizeMouseButton, WindowConfig, WindowTriggerMode,
+    MouseButtonAction, WindowConfig, WindowTriggerMode,
 };
 use crate::debounce::ClickDebouncer;
 use crate::geometry::{
@@ -20,6 +21,8 @@ use crate::macos::accessibility::{self, AxWindow};
 use crate::macos::actions::{execute_launcher_binding, perform_button_action, post_single_key};
 use crate::macos::ffi::*;
 use crate::macos::pointer::PointerController;
+use crate::macos::resize_preview::ResizePreview;
+use crate::macos::right_gesture::{Outcome, RightGesture};
 use crate::smooth::{SmoothScrollState, quantize_nonzero_pixel, transform_scroll_deltas};
 
 const MIN_WINDOW_SIZE: Size2D = Size2D {
@@ -29,12 +32,50 @@ const MIN_WINDOW_SIZE: Size2D = Size2D {
 
 struct ActiveWindowSession {
     window: Arc<AxWindow>,
-    kind: WindowOpKind,
     from_hover: bool,
     mouse_button: i64,
-    initial_cursor: Point2D,
     initial_origin: Point2D,
     initial_size: Size2D,
+    gesture: WindowGesture,
+    cursor_override: Option<super::cursor::WindowCursor>,
+    preview: Option<ResizePreview>,
+    focus_pending: bool,
+}
+
+struct WindowGesture {
+    kind: WindowOpKind,
+    origin: Point2D,
+    size: Size2D,
+    anchor: Point2D,
+    last: Point2D,
+}
+
+impl WindowGesture {
+    fn frame(&self) -> WindowFrameOp {
+        compute_window_frame_op(self.kind, self.origin, self.size, self.anchor, self.last, MIN_WINDOW_SIZE)
+    }
+
+    // Rebase on the last requested frame. AX may still be applying it on another thread.
+    fn switch(&mut self, resize: bool) -> bool {
+        if matches!(self.kind, WindowOpKind::Resize(_)) == resize {
+            return false;
+        }
+        match self.frame() {
+            WindowFrameOp::Move(origin) => self.origin = origin,
+            WindowFrameOp::Resize { origin, size, .. } => {
+                self.origin = origin;
+                self.size = size;
+            }
+            WindowFrameOp::Restore { .. } => unreachable!(),
+        }
+        self.anchor = self.last;
+        self.kind = if resize {
+            WindowOpKind::Resize(detect_resize_edges(self.origin, self.size, self.anchor))
+        } else {
+            WindowOpKind::Move
+        };
+        true
+    }
 }
 
 #[derive(Default)]
@@ -49,6 +90,7 @@ struct TapLocalState {
     /// Auxiliary mouse buttons whose Down event was intercepted for remapping; only swallow their matching Up.
     swallowed_remapped_buttons: Vec<i64>,
     debouncer: ClickDebouncer,
+    right_gesture: RightGesture,
 }
 
 impl TapLocalState {
@@ -68,7 +110,7 @@ struct WindowFrameTask<W> {
 
 struct WindowQueueState<W> {
     restores: Vec<WindowFrameTask<W>>,
-    pending: Option<WindowFrameTask<W>>,
+    pending: VecDeque<WindowFrameTask<W>>,
     retired: Vec<Arc<W>>,
     shutdown: bool,
 }
@@ -77,7 +119,7 @@ impl<W> Default for WindowQueueState<W> {
     fn default() -> Self {
         Self {
             restores: Vec::new(),
-            pending: None,
+            pending: VecDeque::new(),
             retired: Vec::new(),
             shutdown: false,
         }
@@ -105,14 +147,23 @@ impl<W> Default for WindowFrameQueue<W> {
 impl<W> WindowFrameQueue<W> {
     pub(crate) fn enqueue_frame(&self, window: Arc<W>, op: WindowFrameOp) {
         if let Ok(mut st) = self.state.lock() {
-            st.pending = Some(WindowFrameTask { window, op });
+            // A move writes only position and a resize may write only size. Keep the
+            // final frame of each phase when Shift changes faster than AX can respond.
+            if let Some(last) = st.pending.back_mut()
+                && Arc::ptr_eq(&last.window, &window)
+                && std::mem::discriminant(&last.op) == std::mem::discriminant(&op)
+            {
+                last.op = op;
+            } else {
+                st.pending.push_back(WindowFrameTask { window, op });
+            }
             self.wake.notify_one();
         }
     }
 
     pub(crate) fn enqueue_restore(&self, window: Arc<W>, origin: Point2D, size: Size2D) {
         if let Ok(mut st) = self.state.lock() {
-            st.pending = None;
+            st.pending.retain(|task| !Arc::ptr_eq(&task.window, &window));
             st.restores.push(WindowFrameTask {
                 window,
                 op: WindowFrameOp::Restore { origin, size },
@@ -130,7 +181,7 @@ impl<W> WindowFrameQueue<W> {
 
     pub(crate) fn clear_pending(&self) {
         if let Ok(mut st) = self.state.lock() {
-            st.pending = None;
+            st.pending.clear();
         }
     }
 
@@ -146,7 +197,7 @@ impl<W> WindowFrameQueue<W> {
     /// and retires/drops finished window handles only after their pending frames complete.
     pub(crate) fn run_worker<F>(&self, mut apply_fn: F)
     where
-        F: FnMut(&W, WindowFrameOp),
+        F: FnMut(&Arc<W>, WindowFrameOp),
     {
         loop {
             let mut task: Option<WindowFrameTask<W>> = None;
@@ -157,7 +208,7 @@ impl<W> WindowFrameQueue<W> {
                     Err(_) => break,
                 };
                 while st.restores.is_empty()
-                    && st.pending.is_none()
+                    && st.pending.is_empty()
                     && st.retired.is_empty()
                     && !st.shutdown
                 {
@@ -168,7 +219,7 @@ impl<W> WindowFrameQueue<W> {
                 }
                 if !st.restores.is_empty() {
                     task = Some(st.restores.remove(0));
-                } else if let Some(next) = st.pending.take() {
+                } else if let Some(next) = st.pending.pop_front() {
                     task = Some(next);
                 } else if !st.retired.is_empty() {
                     std::mem::swap(&mut to_drop, &mut st.retired);
@@ -203,23 +254,15 @@ pub(crate) fn window_event_may_activate(
 ) -> bool {
     match wcfg.trigger_mode {
         WindowTriggerMode::Hover => {
-            event_type == kCGEventMouseMoved
-                && ((wcfg.move_enabled && wcfg.move_modifiers.matches_cg_flags(flags))
-                    || (wcfg.resize_enabled && wcfg.resize_modifiers.matches_cg_flags(flags)))
+            (event_type == kCGEventMouseMoved
+                && wcfg.move_enabled && wcfg.move_modifiers.matches_cg_flags(flags))
+                || (matches!(event_type, kCGEventMouseMoved | kCGEventFlagsChanged)
+                    && wcfg.resize_enabled && wcfg.resize_modifiers.matches_cg_flags(flags))
         }
         WindowTriggerMode::Drag => match event_type {
             kCGEventLeftMouseDown => {
-                wcfg.move_enabled && wcfg.move_modifiers.matches_cg_flags(flags)
-            }
-            kCGEventRightMouseDown => {
-                wcfg.resize_enabled
-                    && wcfg.resize_mouse_button == ResizeMouseButton::Right
-                    && wcfg.resize_modifiers.matches_cg_flags(flags)
-            }
-            kCGEventOtherMouseDown => {
-                wcfg.resize_enabled
-                    && wcfg.resize_mouse_button == ResizeMouseButton::Middle
-                    && wcfg.resize_modifiers.matches_cg_flags(flags)
+                (wcfg.move_enabled && wcfg.move_modifiers.matches_cg_flags(flags))
+                    || (wcfg.resize_enabled && wcfg.resize_modifiers.matches_cg_flags(flags))
             }
             _ => false,
         },
@@ -408,18 +451,20 @@ impl BetterMacRuntime {
             cfg.master_enabled && (cfg.window.enabled || cfg.mouse.enabled || cfg.launcher.enabled);
         let window_enabled = cfg.master_enabled && cfg.window.enabled;
         let mouse_enabled = cfg.master_enabled && cfg.mouse.enabled;
+        let gestures_enabled = mouse_enabled && cfg.mouse.control_right_gestures;
         let launcher_enabled = cfg.master_enabled && cfg.launcher.enabled;
         let disable_accel = cfg.mouse.disable_pointer_acceleration;
         let pointer_speed = cfg.mouse.pointer_speed;
         let already_front = cfg.launcher.already_front_action;
         let new_leader = cfg.launcher.leader_key;
 
-        let leader_changed = if let Ok(mut guard) = self.config.write() {
+        let (leader_changed, window_changed) = if let Ok(mut guard) = self.config.write() {
             let changed = guard.launcher.leader_key != new_leader;
+            let window_changed = guard.window != cfg.window;
             *guard = Arc::new(cfg);
-            changed
+            (changed, window_changed)
         } else {
-            false
+            (false, false)
         };
 
         // Apply or restore IOKit pointer acceleration immediately.
@@ -428,8 +473,8 @@ impl BetterMacRuntime {
             .apply(mouse_enabled, disable_accel, pointer_speed);
 
         // Immediately release any active window session (restoring AXEnhancedUserInterface off-thread)
-        // if window control was turned off.
-        if !window_enabled {
+        // if window control was turned off or its bindings changed.
+        if !window_enabled || window_changed {
             self.window_session_active.store(false, Ordering::Release);
             self.window_needs_lock.store(false, Ordering::Release);
             self.window_queue.clear_pending();
@@ -441,6 +486,10 @@ impl BetterMacRuntime {
                 local.swallow_cancelled_button = None;
                 local.swallow_esc_up = false;
             }
+        }
+
+        if !gestures_enabled && let Ok(mut local) = self.tap_state.lock() {
+            local.right_gesture = RightGesture::Idle;
         }
 
         if !mouse_enabled {
@@ -533,6 +582,7 @@ impl BetterMacRuntime {
             local.swallow_cancelled_button = None;
             local.swallow_esc_up = false;
             local.swallowed_remapped_buttons.clear();
+            local.right_gesture = RightGesture::Idle;
         }
         if let Ok(mut sm) = self.launcher_state.lock() {
             let _ = sm.reset();
@@ -643,7 +693,7 @@ impl BetterMacRuntime {
             .name("bettermac-window-worker".to_owned())
             .spawn(move || {
                 rt.window_queue.run_worker(|window, op| {
-                    apply_window_frame_op(window, op);
+                    window.perform_write(move |win| apply_window_frame_op(win, op));
                 });
             })
             .ok();
@@ -826,9 +876,14 @@ impl BetterMacRuntime {
         self.tap_starting.store(false, Ordering::SeqCst);
     }
 
-    fn handle_event(&self, event_type: CGEventType, event: CGEventRef) -> CGEventRef {
+    fn handle_event(&self, proxy: CGEventTapProxy, event_type: CGEventType, event: CGEventRef) -> CGEventRef {
         if event_type == kCGEventTapDisabledByTimeout || event_type == kCGEventTapDisabledByUserInput
         {
+            if let Ok(mut local) = self.tap_state.lock() {
+                self.end_window_session(&mut local);
+                local.hover_cancelled = false;
+                local.right_gesture = RightGesture::Idle;
+            }
             let port_addr = self.tap_port_addr.load(Ordering::SeqCst);
             if port_addr != 0 {
                 unsafe { CGEventTapEnable(port_addr as CFMachPortRef, true) };
@@ -906,6 +961,33 @@ impl BetterMacRuntime {
 
         // 3. Mouse Enhancement Engine (Debounce, Button Remap)
         if cfg.mouse.enabled {
+            if cfg.mouse.control_right_gestures
+                && matches!(event_type, kCGEventRightMouseDragged | kCGEventRightMouseUp)
+            {
+                let released = event_type == kCGEventRightMouseUp;
+                let outcome = self.tap_state.lock().map(|mut local| unsafe {
+                    local.right_gesture.update(CGEventGetLocation(event), CGEventGetFlags(event), released)
+                }).unwrap_or(Outcome::Pass);
+                match outcome {
+                    Outcome::Pass => {}
+                    Outcome::Swallow => return ptr::null_mut(),
+                    Outcome::Trigger(action) => {
+                        perform_button_action(action);
+                        self.button_remaps_count.fetch_add(1, Ordering::Relaxed);
+                        return ptr::null_mut();
+                    }
+                    Outcome::Click => unsafe {
+                        // Deliver the deferred down before the original up, bypassing our own tap.
+                        let down = CGEventCreateCopy(event);
+                        if !down.is_null() {
+                            CGEventSetType(down, kCGEventRightMouseDown);
+                            CGEventTapPostEvent(proxy, down);
+                            CFRelease(down as CFTypeRef);
+                        }
+                        return event;
+                    },
+                }
+            }
             if self.handle_mouse_event(&cfg, event_type, event) {
                 return ptr::null_mut();
             }
@@ -1161,15 +1243,16 @@ impl BetterMacRuntime {
     }
 
     #[inline]
-    fn dispatch_window_delta(&self, session: &ActiveWindowSession, cursor: Point2D) {
-        let op = compute_window_frame_op(
-            session.kind,
-            session.initial_origin,
-            session.initial_size,
-            session.initial_cursor,
-            cursor,
-            MIN_WINDOW_SIZE,
-        );
+    fn dispatch_window_delta(&self, session: &mut ActiveWindowSession, cursor: Point2D) {
+        if session.gesture.last == cursor {
+            return;
+        }
+        session.preview = None;
+        if std::mem::take(&mut session.focus_pending) {
+            session.window.perform_write(AxWindow::raise_and_focus);
+        }
+        session.gesture.last = cursor;
+        let op = session.gesture.frame();
         self.window_queue
             .enqueue_frame(Arc::clone(&session.window), op);
     }
@@ -1218,28 +1301,6 @@ impl BetterMacRuntime {
             return false;
         }
 
-        // Release hover session (and reset hover_cancelled latch) as soon as modifier keys are released.
-        if event_type == kCGEventFlagsChanged {
-            let should_end = local.window_session.as_ref().is_some_and(|session| {
-                session.from_hover
-                    && !match session.kind {
-                        WindowOpKind::Move => wcfg.move_modifiers.matches_cg_flags(flags),
-                        WindowOpKind::Resize(_) => wcfg.resize_modifiers.matches_cg_flags(flags),
-                    }
-            });
-            if should_end {
-                self.end_window_session(local);
-            }
-            if local.hover_cancelled {
-                let any_match = (wcfg.move_enabled && wcfg.move_modifiers.matches_cg_flags(flags))
-                    || (wcfg.resize_enabled && wcfg.resize_modifiers.matches_cg_flags(flags));
-                if !any_match {
-                    local.hover_cancelled = false;
-                }
-            }
-            return false;
-        }
-
         match wcfg.trigger_mode {
             WindowTriggerMode::Drag => match event_type {
                 kCGEventLeftMouseDown => {
@@ -1252,35 +1313,8 @@ impl BetterMacRuntime {
                             return true;
                         }
                     }
-                    false
-                }
-                kCGEventRightMouseDown => {
-                    local.swallow_cancelled_button = None;
-                    if wcfg.resize_enabled
-                        && wcfg.resize_mouse_button == ResizeMouseButton::Right
-                        && wcfg.resize_modifiers.matches_cg_flags(flags)
-                    {
-                        if let Some(session) = start_window_session(cursor, true, 1, wcfg, false) {
-                            self.end_window_session(local);
-                            local.window_session = Some(session);
-                            self.window_actions_count.fetch_add(1, Ordering::Relaxed);
-                            return true;
-                        }
-                    }
-                    false
-                }
-                kCGEventOtherMouseDown => {
-                    let btn =
-                        unsafe { CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber) };
-                    if local.swallow_cancelled_button == Some(btn) {
-                        local.swallow_cancelled_button = None;
-                    }
-                    if btn == 2
-                        && wcfg.resize_enabled
-                        && wcfg.resize_mouse_button == ResizeMouseButton::Middle
-                        && wcfg.resize_modifiers.matches_cg_flags(flags)
-                    {
-                        if let Some(session) = start_window_session(cursor, true, 2, wcfg, false) {
+                    if wcfg.resize_enabled && wcfg.resize_modifiers.matches_cg_flags(flags) {
+                        if let Some(session) = start_window_session(cursor, true, 0, wcfg, false) {
                             self.end_window_session(local);
                             local.window_session = Some(session);
                             self.window_actions_count.fetch_add(1, Ordering::Relaxed);
@@ -1302,7 +1336,7 @@ impl BetterMacRuntime {
                     if local.swallow_cancelled_button == Some(btn) {
                         return true;
                     }
-                    if let Some(session) = local.window_session.as_ref() {
+                    if let Some(session) = local.window_session.as_mut() {
                         if !session.from_hover && session.mouse_button == btn {
                             self.dispatch_window_delta(session, cursor);
                             return true;
@@ -1360,11 +1394,11 @@ impl BetterMacRuntime {
                 _ => false,
             },
             WindowTriggerMode::Hover => {
-                if event_type != kCGEventMouseMoved {
+                if !matches!(event_type, kCGEventMouseMoved | kCGEventFlagsChanged) {
                     return false;
                 }
                 let resize_match = wcfg.resize_enabled
-                    && wcfg.resize_modifiers != wcfg.move_modifiers
+                    && (!wcfg.move_enabled || wcfg.resize_modifiers != wcfg.move_modifiers)
                     && wcfg.resize_modifiers.matches_cg_flags(flags);
                 let move_match = wcfg.move_enabled && wcfg.move_modifiers.matches_cg_flags(flags);
 
@@ -1386,22 +1420,24 @@ impl BetterMacRuntime {
                         if local.hover_cancelled {
                             return false;
                         }
-                        let needs_new = match &local.window_session {
-                            None => true,
-                            Some(s) => {
-                                !s.from_hover
-                                    || matches!(s.kind, WindowOpKind::Resize(_)) != is_resize
+                        if let Some(session) = local.window_session.as_mut() {
+                            if session.gesture.switch(is_resize) {
+                                session.preview = ResizePreview::begin(
+                                    session.gesture.kind, session.gesture.origin, session.gesture.size,
+                                );
+                                if let Some(indicator) = &session.cursor_override {
+                                    indicator.change(session.gesture.kind);
+                                }
                             }
-                        };
-                        if needs_new {
-                            self.end_window_session(local);
+                            if event_type == kCGEventMouseMoved {
+                                self.dispatch_window_delta(session, cursor);
+                            }
+                        } else if event_type == kCGEventMouseMoved || is_resize {
                             local.window_session =
                                 start_window_session(cursor, is_resize, -1, wcfg, true);
                             if local.window_session.is_some() {
                                 self.window_actions_count.fetch_add(1, Ordering::Relaxed);
                             }
-                        } else if let Some(session) = local.window_session.as_ref() {
-                            self.dispatch_window_delta(session, cursor);
                         }
                         false
                     }
@@ -1536,6 +1572,17 @@ impl BetterMacRuntime {
                     }
                 }
 
+                if event_type == kCGEventRightMouseDown && mcfg.control_right_gestures {
+                    let flags = unsafe { CGEventGetFlags(event) };
+                    if flags & kCGEventFlagMaskControl != 0
+                        && (mcfg.excluded_apps.is_empty()
+                            || !self.is_cursor_app_excluded_cached(event, &mcfg.excluded_apps))
+                        && let Ok(mut local) = self.tap_state.lock()
+                    {
+                        return local.right_gesture.start(unsafe { CGEventGetLocation(event) }, flags);
+                    }
+                }
+
                 // 2. Auxiliary button remapping (Middle=2, Back/Btn4=3, Forward/Btn5=4)
                 if event_type == kCGEventOtherMouseDown {
                     let action = action_for_button(button, mcfg);
@@ -1642,28 +1689,34 @@ fn start_window_session(
     let initial_origin = win.position()?;
     let initial_size = win.size()?;
 
-    if wcfg.focus_on_action {
-        win.raise_and_focus();
-    }
-    if wcfg.disable_enhanced_ui {
+    if wcfg.disable_enhanced_ui && !win.is_local() {
         win.suspend_enhanced_ui();
+    }
+    let window = Arc::new(win);
+    let focus_pending = from_hover && is_resize && wcfg.focus_on_action;
+    if wcfg.focus_on_action && !focus_pending {
+        window.perform_write(AxWindow::raise_and_focus);
     }
 
     let kind = if is_resize {
-        let edges = detect_resize_edges(initial_origin, initial_size, cursor, wcfg.resize_mode);
+        let edges = detect_resize_edges(initial_origin, initial_size, cursor);
         WindowOpKind::Resize(edges)
     } else {
         WindowOpKind::Move
     };
 
     Some(ActiveWindowSession {
-        window: Arc::new(win),
-        kind,
+        window,
         from_hover,
         mouse_button,
-        initial_cursor: cursor,
         initial_origin,
         initial_size,
+        gesture: WindowGesture {
+            kind, origin: initial_origin, size: initial_size, anchor: cursor, last: cursor,
+        },
+        cursor_override: from_hover.then(|| super::cursor::WindowCursor::new(kind)),
+        preview: ResizePreview::begin(kind, initial_origin, initial_size),
+        focus_pending,
     })
 }
 
@@ -1672,22 +1725,11 @@ fn apply_window_frame_op(window: &AxWindow, op: WindowFrameOp) {
         WindowFrameOp::Move(origin) => {
             window.set_position(origin);
         }
-        WindowFrameOp::Resize {
-            origin,
-            size,
-            move_origin,
-            shrinking,
-        } => {
-            if move_origin {
-                if shrinking {
-                    window.set_size(size);
-                    window.set_position(origin);
-                } else {
-                    window.set_position(origin);
-                    window.set_size(size);
-                }
-            } else {
-                window.set_size(size);
+        WindowFrameOp::Resize { origin, size, edges } => {
+            window.set_size(size);
+            if edges.left || edges.top {
+                let actual = window.size().unwrap_or(size);
+                window.set_position(edges.adjusted_origin(origin, size, actual));
             }
         }
         WindowFrameOp::Restore { origin, size } => {
@@ -1714,7 +1756,7 @@ fn post_pixel_scroll(dx: i32, dy: i32) {
 }
 
 unsafe extern "C" fn event_tap_callback(
-    _proxy: CGEventTapProxy,
+    proxy: CGEventTapProxy,
     event_type: CGEventType,
     event: CGEventRef,
     user_info: *mut c_void,
@@ -1723,7 +1765,7 @@ unsafe extern "C" fn event_tap_callback(
         return event;
     }
     let rt = unsafe { &*(user_info as *const BetterMacRuntime) };
-    rt.handle_event(event_type, event)
+    rt.handle_event(proxy, event_type, event)
 }
 
 #[cfg(test)]
@@ -1773,7 +1815,7 @@ mod tests {
 
     #[test]
     fn window_fast_path_skips_locking_on_normal_mouse_move_drag_and_clicks() {
-        let mut wcfg = WindowConfig::default(); // Drag mode, Ctrl+Cmd move & right-click resize
+        let mut wcfg = WindowConfig::default();
         let ctrl_cmd = kCGEventFlagMaskControl | kCGEventFlagMaskCommand;
 
         // Normal unmodified mouse events must NEVER require acquiring tap_state lock.
@@ -1787,7 +1829,9 @@ mod tests {
 
         // Exact modifier + click activates Drag mode.
         assert!(window_event_may_activate(&wcfg, kCGEventLeftMouseDown, ctrl_cmd));
-        assert!(window_event_may_activate(&wcfg, kCGEventRightMouseDown, ctrl_cmd));
+        assert!(window_event_may_activate(&wcfg, kCGEventLeftMouseDown, ctrl_cmd | kCGEventFlagMaskShift));
+        assert!(!window_event_may_activate(&wcfg, kCGEventRightMouseDown, ctrl_cmd));
+        assert!(!window_event_may_activate(&wcfg, kCGEventRightMouseDown, kCGEventFlagMaskControl));
         assert!(!window_event_may_activate(&wcfg, kCGEventOtherMouseDown, ctrl_cmd));
 
         // Hover mode skips all unmodified 1000Hz mouse moves, activates only when modifiers match.
@@ -1800,6 +1844,50 @@ mod tests {
         ));
         assert!(window_event_may_activate(&wcfg, kCGEventMouseMoved, ctrl_cmd));
         assert!(!window_event_may_activate(&wcfg, kCGEventLeftMouseDown, ctrl_cmd));
+    }
+
+    #[test]
+    fn only_resize_modifiers_request_a_preview_before_mouse_motion() {
+        let mut cfg = WindowConfig::default();
+        cfg.trigger_mode = WindowTriggerMode::Hover;
+        cfg.resize_modifiers.shift = true;
+        let movement = kCGEventFlagMaskControl | kCGEventFlagMaskCommand;
+        let resize = movement | kCGEventFlagMaskShift;
+        assert!(!window_event_may_activate(&cfg, kCGEventFlagsChanged, movement));
+        assert!(window_event_may_activate(&cfg, kCGEventFlagsChanged, resize));
+        cfg.resize_enabled = false;
+        assert!(!window_event_may_activate(&cfg, kCGEventFlagsChanged, resize));
+    }
+
+    #[test]
+    fn shift_switch_preserves_first_delta_and_queued_phase_boundaries() {
+        let mut gesture = WindowGesture {
+            kind: WindowOpKind::Move,
+            origin: Point2D { x: 100.0, y: 80.0 },
+            size: Size2D { width: 900.0, height: 600.0 },
+            anchor: Point2D { x: 120.0, y: 100.0 },
+            last: Point2D { x: 132.0, y: 105.0 },
+        };
+        let queue = WindowFrameQueue::default();
+        let window = Arc::new(());
+        queue.enqueue_frame(window.clone(), gesture.frame());
+        assert!(gesture.switch(true));
+        gesture.last = Point2D { x: 152.0, y: 117.0 };
+        assert!(!gesture.switch(true));
+        queue.enqueue_frame(window.clone(), gesture.frame());
+        assert!(gesture.switch(false));
+        gesture.last = Point2D { x: 140.0, y: 112.0 };
+        queue.enqueue_frame(window, gesture.frame());
+        queue.shutdown();
+        let mut frames = Vec::new();
+        queue.run_worker(|_, op| frames.push(op));
+        assert_eq!(frames.len(), 3);
+        assert_eq!(frames[0], WindowFrameOp::Move(Point2D { x: 112.0, y: 85.0 }));
+        let WindowFrameOp::Resize { origin, size, edges } = frames[1] else { panic!() };
+        assert!(edges.top && edges.left);
+        assert_eq!(origin, Point2D { x: 132.0, y: 97.0 });
+        assert_eq!(size, Size2D { width: 880.0, height: 588.0 });
+        assert_eq!(frames[2], WindowFrameOp::Move(Point2D { x: 120.0, y: 92.0 }));
     }
 
     #[test]

@@ -9,8 +9,6 @@ export interface ModifierMask {
 }
 
 export type WindowTriggerMode = "drag" | "hover";
-export type ResizeAnchorMode = "quadrants" | "bottomRight";
-export type ResizeMouseButton = "right" | "middle";
 
 export interface WindowConfig {
   enabled: boolean;
@@ -19,8 +17,6 @@ export interface WindowConfig {
   triggerMode: WindowTriggerMode;
   moveModifiers: ModifierMask;
   resizeModifiers: ModifierMask;
-  resizeMouseButton: ResizeMouseButton;
-  resizeMode: ResizeAnchorMode;
   focusOnAction: boolean;
   ignoreFullscreen: boolean;
   disableEnhancedUi: boolean;
@@ -43,6 +39,7 @@ export type MouseButtonAction =
 
 export interface MouseConfig {
   enabled: boolean;
+  controlRightGestures: boolean;
   reverseVertical: boolean;
   reverseHorizontal: boolean;
   smoothScroll: boolean;
@@ -247,9 +244,7 @@ export const DEFAULT_CONFIG: EngineConfig = {
     resizeEnabled: true,
     triggerMode: "drag",
     moveModifiers: { ctrl: true, cmd: true, opt: false, shift: false },
-    resizeModifiers: { ctrl: true, cmd: true, opt: false, shift: false },
-    resizeMouseButton: "right",
-    resizeMode: "quadrants",
+    resizeModifiers: { ctrl: true, cmd: true, opt: false, shift: true },
     focusOnAction: true,
     ignoreFullscreen: true,
     disableEnhancedUi: true,
@@ -258,11 +253,12 @@ export const DEFAULT_CONFIG: EngineConfig = {
   },
   mouse: {
     enabled: true,
+    controlRightGestures: true,
     reverseVertical: true,
     reverseHorizontal: false,
     smoothScroll: true,
     smoothPreset: "balanced",
-    scrollSpeed: 1.35,
+    scrollSpeed: 2.0,
     scrollDurationMs: 250,
     scrollAcceleration: 1.45,
     shiftHorizontalScroll: true,
@@ -330,7 +326,6 @@ export const hudPreviewGroupPath = signal<string[]>([]);
 export const settingsWindowVisible = signal(true);
 export const targetIcons = signal<Record<string, string>>({});
 export const runningApps = signal<RunningAppInfo[]>([]);
-export const installedApps = signal<RunningAppInfo[]>([]);
 
 function structuredCloneConfig(src: EngineConfig): EngineConfig {
   return JSON.parse(JSON.stringify(src)) as EngineConfig;
@@ -434,6 +429,10 @@ function isUnmodifiedLegacyDefaultBindings(list: LauncherBinding[]): boolean {
 
 function mergeConfig(raw: Partial<EngineConfig> | null): EngineConfig {
   if (!raw) return structuredCloneConfig(DEFAULT_CONFIG);
+  const windowPrefs: Partial<WindowConfig> & { resizeMode?: string; resizeMouseButton?: string } =
+    { ...raw.window };
+  delete windowPrefs.resizeMode;
+  delete windowPrefs.resizeMouseButton;
   const loadedBindings = Array.isArray(raw.launcher?.bindings)
     ? cloneBindings(raw.launcher.bindings)
     : cloneBindings(DEFAULT_LAUNCHER_BINDINGS);
@@ -445,7 +444,7 @@ function mergeConfig(raw: Partial<EngineConfig> | null): EngineConfig {
     masterEnabled: raw.masterEnabled ?? DEFAULT_CONFIG.masterEnabled,
     window: {
       ...DEFAULT_CONFIG.window,
-      ...(raw.window ?? {}),
+      ...windowPrefs,
       moveModifiers: {
         ...DEFAULT_CONFIG.window.moveModifiers,
         ...(raw.window?.moveModifiers ?? {}),
@@ -762,21 +761,21 @@ export function applySmoothPreset(preset: SmoothPreset): void {
   if (preset === "crisp") {
     updateMouseConfig({
       smoothPreset: preset,
-      scrollSpeed: 1.15,
+      scrollSpeed: 1.75,
       scrollDurationMs: 160,
       scrollAcceleration: 1.25,
     });
   } else if (preset === "balanced") {
     updateMouseConfig({
       smoothPreset: preset,
-      scrollSpeed: 1.35,
+      scrollSpeed: 2.0,
       scrollDurationMs: 250,
       scrollAcceleration: 1.45,
     });
   } else if (preset === "silky") {
     updateMouseConfig({
       smoothPreset: preset,
-      scrollSpeed: 1.55,
+      scrollSpeed: 2.3,
       scrollDurationMs: 360,
       scrollAcceleration: 1.75,
     });
@@ -854,13 +853,8 @@ export function refreshRunningApps(): void {
   }
 }
 
-export function refreshInstalledApps(): void {
-  try {
-    const raw = BetterMacEngine.getInstalledAppsJson();
-    installedApps.set(safeParseJson<RunningAppInfo[]>(raw, []));
-  } catch {
-    installedApps.set([]);
-  }
+export async function pickApplication(): Promise<RunningAppInfo | null> {
+  return JSON.parse(await BetterMacEngine.pickApplicationJson());
 }
 
 export function requestAccessibilityPermission(): void {

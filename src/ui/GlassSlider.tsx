@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { nativeComponent, platform, Text, View } from "nsh";
 import { Slider } from "nsh/base";
 import { springMotion, usePalette } from "../theme/tokens";
 
@@ -12,6 +12,11 @@ export interface GlassSliderProps {
   disabled?: boolean;
   onChange: (value: number) => void;
 }
+
+const AppKitSlider = nativeComponent<
+  { range: { steps: number; position: number }; title: string; inactive: boolean },
+  { slide: number }
+>("bettermac.slider", { props: ["range", "title", "inactive"], events: ["slide"] });
 
 export function GlassSlider(props: GlassSliderProps) {
   const pal = () => usePalette();
@@ -44,6 +49,31 @@ export function GlassSlider(props: GlassSliderProps) {
           </Text>
         </View>
       </View>
+      <SliderTrack {...props} />
+    </View>
+  );
+}
+
+function SliderTrack(props: GlassSliderProps) {
+  if (platform.os === "macos") {
+    return (
+      <AppKitSlider
+        style={{ height: 26, alignSelf: "stretch" }}
+        title={props.label}
+        inactive={!!props.disabled}
+        range={{
+          steps: Math.round((props.max - props.min) / props.step),
+          position: Math.round((props.value - props.min) / props.step),
+        }}
+        onSlide={(position) => {
+          const next = Number((props.min + position * props.step).toFixed(8));
+          if (!props.disabled && next !== props.value) props.onChange(next);
+        }}
+      />
+    );
+  }
+  const pal = () => usePalette();
+  return (
       <Slider
         value={props.value}
         min={props.min}
@@ -79,6 +109,5 @@ export function GlassSlider(props: GlassSliderProps) {
           ...springMotion("transform"),
         }}
       />
-    </View>
   );
 }

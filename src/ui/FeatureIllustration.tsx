@@ -1,4 +1,4 @@
-import { effect, Image, signal, untracked, View, type ViewStyle } from "nsh";
+import { effect, Image, signal, Text, untracked, View, type ViewStyle } from "nsh";
 import { settingsWindowVisible } from "../state/store";
 import { isDarkMode } from "../theme/tokens";
 
@@ -8,7 +8,7 @@ export type IllustrationName =
   | "card-mouse"
   | "card-launcher"
   | "window-drag"
-  | "window-quadrants"
+  | "window-resize"
   | "window-polish"
   | "mouse-scroll"
   | "mouse-pointer"
@@ -25,8 +25,6 @@ export interface IllustrationState {
   resizeEnabled?: boolean;
   moveModifiers?: { ctrl: boolean; cmd: boolean; opt: boolean; shift: boolean };
   resizeModifiers?: { ctrl: boolean; cmd: boolean; opt: boolean; shift: boolean };
-  resizeMouseButton?: "right" | "middle";
-  resizeMode?: "quadrants" | "bottomRight";
   focusOnAction?: boolean;
   ignoreFullscreen?: boolean;
   disableEnhancedUi?: boolean;
@@ -98,9 +96,9 @@ function flatPalette(dark: boolean): FlatPalette {
       fillMuted: "rgba(255, 255, 255, 0.018)",
       ink: "rgba(244, 244, 245, 0.88)",
       inkSoft: "rgba(161, 161, 170, 0.56)",
-      accent: "#E4E4E7",
-      accentFill: "rgba(255, 255, 255, 0.085)",
-      accentLine: "rgba(244, 244, 245, 0.44)",
+      accent: "#8BC6FF",
+      accentFill: "rgba(52, 146, 255, 0.16)",
+      accentLine: "rgba(124, 191, 255, 0.72)",
       mint: "#6BC4A6",
       mintFill: "rgba(107, 196, 166, 0.10)",
       mintLine: "rgba(107, 196, 166, 0.46)",
@@ -119,9 +117,9 @@ function flatPalette(dark: boolean): FlatPalette {
     fillMuted: "rgba(24, 24, 27, 0.03)",
     ink: "#27272A",
     inkSoft: "#A1A1AA",
-    accent: "#27272A",
-    accentFill: "rgba(24, 24, 27, 0.07)",
-    accentLine: "rgba(24, 24, 27, 0.40)",
+    accent: "#005DBF",
+    accentFill: "rgba(0, 122, 255, 0.09)",
+    accentLine: "rgba(0, 105, 225, 0.58)",
     mint: "#2F9E77",
     mintFill: "rgba(47, 158, 119, 0.085)",
     mintLine: "rgba(47, 158, 119, 0.44)",
@@ -533,12 +531,12 @@ function scrollCurveMetrics(s: IllustrationState) {
           : clamp(s.scrollDurationMs ?? 250, 100, 500);
   const speed =
     preset === "crisp"
-      ? 1.15
+      ? 1.75
       : preset === "silky"
-        ? 1.55
+        ? 2.3
         : preset === "balanced"
-          ? 1.35
-          : clamp(s.scrollSpeed ?? 1.35, 0.4, 3.5);
+          ? 2.0
+          : clamp(s.scrollSpeed ?? 2.0, 0.4, 3.5);
 
   const durNorm = clamp((dur - 100) / 400, 0, 1);
   const spdNorm = clamp((speed - 0.4) / 3.1, 0, 1);
@@ -574,19 +572,19 @@ function stateCacheKey(name: IllustrationName, dark: boolean, s: IllustrationSta
     case "hero-workspace":
       return `${name}:${d}:${r}:${s.triggerMode ?? "drag"}:${s.smoothScroll === false ? 0 : 1}:${s.leaderKey ?? "space"}:${s.hasGroups === false ? 0 : 1}`;
     case "card-window":
-      return `${name}:${d}:${r}:${s.triggerMode ?? "drag"}:${modsKey(s.moveModifiers)}:${s.resizeMode ?? "quadrants"}`;
+      return `${name}:${d}:${r}:${s.triggerMode ?? "drag"}:${modsKey(s.moveModifiers)}`;
     case "card-mouse":
       return `${name}:${d}:${r}:${s.reverseVertical === false ? 0 : 1}:${s.smoothScroll === false ? 0 : 1}:${s.smoothPreset ?? "balanced"}`;
     case "card-launcher":
       return `${name}:${d}:${r}:${s.leaderKey ?? "space"}:${s.hasGroups === false ? 0 : 1}`;
     case "window-drag":
       return `${name}:${d}:${r}:${s.triggerMode ?? "drag"}:${s.moveEnabled === false ? 0 : 1}:${modsKey(s.moveModifiers)}`;
-    case "window-quadrants":
-      return `${name}:${d}:${r}:${s.triggerMode ?? "drag"}:${s.resizeEnabled === false ? 0 : 1}:${modsKey(s.resizeModifiers)}:${s.resizeMouseButton ?? "right"}:${s.resizeMode ?? "quadrants"}`;
+    case "window-resize":
+      return `${name}:${d}:${r}:${s.triggerMode ?? "drag"}:${s.resizeEnabled === false ? 0 : 1}:${modsKey(s.resizeModifiers)}`;
     case "window-polish":
       return `${name}:${d}:${r}:${s.disableEnhancedUi === false ? 0 : 1}:${s.escToCancel === false ? 0 : 1}`;
     case "mouse-scroll": {
-      const spd = Math.round((s.scrollSpeed ?? 1.35) * 20);
+      const spd = Math.round((s.scrollSpeed ?? 2.0) * 20);
       const dur = Math.round((s.scrollDurationMs ?? 250) / 10) * 10;
       return `${name}:${d}:${r}:${s.reverseVertical === false ? 0 : 1}:${s.reverseHorizontal ? 1 : 0}:${s.smoothScroll === false ? 0 : 1}:${s.smoothPreset ?? "balanced"}:${spd}:${dur}:${s.shiftHorizontalScroll === false ? 0 : 1}:${s.optionPreciseScroll === false ? 0 : 1}`;
     }
@@ -614,8 +612,7 @@ function stateCacheKey(name: IllustrationName, dark: boolean, s: IllustrationSta
 
 function buildArt(name: IllustrationName, dark: boolean, s: IllustrationState): { uri: string; w: number; h: number } {
   const p = flatPalette(dark);
-  // Keep editorial illustrations in clean monochrome platinum/slate regardless of permission state
-  // so unauthorized UI never turns brown/muddy.
+  // Keep feature illustrations independent of permission status.
   const ready = true;
   const primaryColor = p.accent;
   const primaryFill = p.accentFill;
@@ -664,13 +661,6 @@ function buildArt(name: IllustrationName, dark: boolean, s: IllustrationState): 
       const h = 102;
       const mods = s.moveModifiers ?? defaultMods();
       const hover = s.triggerMode === "hover";
-      const quadrants = (s.resizeMode ?? "quadrants") === "quadrants";
-      const grid = quadrants
-        ? `<line x1="122.6" y1="22" x2="122.6" y2="82" stroke="${p.lineSoft}" stroke-width="0.9" stroke-dasharray="2.5 2.5"/>
-           <line x1="161.3" y1="22" x2="161.3" y2="82" stroke="${p.lineSoft}" stroke-width="0.9" stroke-dasharray="2.5 2.5"/>
-           <line x1="84" y1="42" x2="200" y2="42" stroke="${p.lineSoft}" stroke-width="0.9" stroke-dasharray="2.5 2.5"/>
-           <line x1="84" y1="62" x2="200" y2="62" stroke="${p.lineSoft}" stroke-width="0.9" stroke-dasharray="2.5 2.5"/>`
-        : `<rect x="87" y="25" width="4" height="4" rx="1" fill="${ready ? p.mint : p.amber}"/>`;
       return {
         w,
         h,
@@ -678,8 +668,7 @@ function buildArt(name: IllustrationName, dark: boolean, s: IllustrationState): 
           w,
           h,
           `<rect x="18" y="15" width="80" height="48" rx="9" fill="${p.fillMuted}" stroke="${p.lineSoft}" stroke-width="1.1" stroke-dasharray="3 3"/>
-          ${flatWindow(p, 84, 22, 116, 60, { accent: true, tone: toneKey, radius: 10, chrome: !quadrants, bars: false })}
-          ${grid}
+          ${flatWindow(p, 84, 22, 116, 60, { accent: true, tone: toneKey, radius: 10, chrome: true, bars: false })}
           <path d="M54 39 Q88 18 138 55" stroke="${primaryColor}" stroke-width="1.2" stroke-dasharray="3 2.5" stroke-linecap="round"/>
           ${
             hover
@@ -808,14 +797,12 @@ function buildArt(name: IllustrationName, dark: boolean, s: IllustrationState): 
       };
     }
 
-    case "window-quadrants": {
+    case "window-resize": {
       const w = 640;
       const h = 112;
       const hover = s.triggerMode === "hover";
       const enabled = s.resizeEnabled !== false;
       const mods = s.resizeModifiers ?? defaultMods();
-      const mouseBtn = s.resizeMouseButton ?? "right";
-      const quadrants = (s.resizeMode ?? "quadrants") === "quadrants";
       const actColor = enabled ? primaryColor : p.inkSoft;
       const actFill = enabled ? primaryFill : p.fillMuted;
       const actLine = enabled ? primaryLine : p.lineSoft;
@@ -824,39 +811,17 @@ function buildArt(name: IllustrationName, dark: boolean, s: IllustrationState): 
         ? `${flatHoverBadge(p, 182, 50, actColor, actFill)}
            <text x="182" y="84" text-anchor="middle" font-family="${FONT_STACK}" font-size="7.8" font-weight="600" letter-spacing="0.6" fill="${actColor}">HOVER</text>`
         : `${flatMouse(p, 167, 23, 30, 50, {
-            highlightButton: enabled ? mouseBtn : "none",
+            highlightButton: enabled ? "left" : "none",
             highlightColor: actColor,
             highlightFill: actFill,
-            wheelColor: mouseBtn === "middle" && enabled ? actColor : p.inkSoft,
+            wheelColor: p.inkSoft,
           })}
-           <text x="182" y="87" text-anchor="middle" font-family="${FONT_STACK}" font-size="7.8" font-weight="600" letter-spacing="0.6" fill="${actColor}">${mouseBtn === "middle" ? "M-CLICK" : "R-CLICK"}</text>`;
+           <text x="182" y="87" text-anchor="middle" font-family="${FONT_STACK}" font-size="7.8" font-weight="600" letter-spacing="0.6" fill="${actColor}">L-CLICK</text>`;
 
-      // Stage window frame sits at x: 314, y: 22, w: 204, h: 68
-      const stageInterior = quadrants
-        ? `<!-- Outer expansion dashed preview -->
-           <rect x="292" y="10" width="248" height="92" rx="12" fill="none" stroke="${p.lineSoft}" stroke-width="1" stroke-dasharray="4 4"/>
-           ${flatWindow(p, 314, 22, 204, 68, { accent: false, radius: 9, chrome: false })}
-           <!-- 3x3 division grid lines -->
-           <line x1="382" y1="22" x2="382" y2="90" stroke="${p.lineSoft}" stroke-width="1" stroke-dasharray="3 3"/>
-           <line x1="450" y1="22" x2="450" y2="90" stroke="${p.lineSoft}" stroke-width="1" stroke-dasharray="3 3"/>
-           <line x1="314" y1="44.7" x2="518" y2="44.7" stroke="${p.lineSoft}" stroke-width="1" stroke-dasharray="3 3"/>
-           <line x1="314" y1="67.3" x2="518" y2="67.3" stroke="${p.lineSoft}" stroke-width="1" stroke-dasharray="3 3"/>
-           <!-- Subtle multi-edge corner markers -->
-           <path d="M323 30 L328 35 M323 30 H327 M323 30 V34" stroke="${p.inkSoft}" stroke-width="1.05" stroke-linecap="round"/>
-           <path d="M509 30 L504 35 M509 30 H505 M509 30 V34" stroke="${p.inkSoft}" stroke-width="1.05" stroke-linecap="round"/>
-           <path d="M323 82 L328 77 M323 82 H327 M323 82 V78" stroke="${p.inkSoft}" stroke-width="1.05" stroke-linecap="round"/>
-           <path d="M509 82 L504 77 M509 82 H505 M509 82 V78" stroke="${p.inkSoft}" stroke-width="1.05" stroke-linecap="round"/>
-           <path d="M416 27 V33 M413.5 29.5 L416 27 L418.5 29.5" stroke="${p.inkSoft}" stroke-width="1.05" stroke-linecap="round"/>
-           <path d="M416 85 V79 M413.5 82.5 L416 85 L418.5 82.5" stroke="${p.inkSoft}" stroke-width="1.05" stroke-linecap="round"/>
-           <path d="M510 56 H503 M507.5 53.5 L510 56 L507.5 58.5" stroke="${p.inkSoft}" stroke-width="1.05" stroke-linecap="round"/>`
-        : `<!-- Clean single window: locked top-left anchor + fixed bottom-right stretch guide -->
-           <rect x="314" y="22" width="236" height="80" rx="11" fill="none" stroke="${actLine}" stroke-width="1" stroke-dasharray="4 4" opacity="0.55"/>
-           ${flatWindow(p, 314, 22, 204, 68, { accent: false, radius: 9, chrome: true, bars: true })}
-           <!-- Locked top-left anchor bracket -->
-           <path d="M308 32 V16 H324" stroke="${ready ? p.mint : p.amber}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-           <rect x="311" y="19" width="6" height="6" rx="1.5" fill="${ready ? p.mint : p.amber}"/>
-           <!-- Bottom-right diagonal stretch vector -->
-           <path d="M514 86 L544 98 M544 91.5 V98 H537.5" stroke="${actColor}" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" opacity="${enabled ? 0.9 : 0.35}"/>`;
+      const stageInterior = `
+        <rect x="299" y="8" width="260" height="96" rx="10" fill="${actFill}" stroke="${actLine}" stroke-width="1.4"/>
+        <rect x="338" y="22.4" width="182" height="67.2" rx="5" fill="${p.fillMuted}" stroke="${actLine}" stroke-dasharray="3 3"/>
+        <path d="M338 8 V22.4 M520 8 V22.4 M338 89.6 V104 M520 89.6 V104 M299 22.4 H338 M520 22.4 H559 M299 89.6 H338 M520 89.6 H559" stroke="${actLine}" stroke-dasharray="3 3"/>`;
 
       return {
         w,
@@ -864,7 +829,7 @@ function buildArt(name: IllustrationName, dark: boolean, s: IllustrationState): 
         uri: svgDoc(
           w,
           h,
-          `<!-- Left: Active resize modifiers + right/middle mouse or hover indicator -->
+          `<!-- Left: Active resize modifiers + left mouse or hover indicator -->
           ${renderModifierCluster(p, 16, 132, 56, mods, { active: enabled, tone: enabled ? toneKey : "muted" })}
           <path d="M152 56 H160 M156 52 V60" stroke="${p.inkSoft}" stroke-width="1.15" stroke-linecap="round"/>
           ${triggerBadge}
@@ -1298,6 +1263,7 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
   const art = () => getArtwork(props.name, isDarkMode(), st());
   const pal = () => flatPalette(isDarkMode());
   const tick = signal(0);
+  const resizeZone = signal(4);
   const layoutSize = signal<{ w: number; h: number } | null>(null);
 
   const stepIntervalMs = () => {
@@ -1314,7 +1280,6 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
       }
       return 600;
     }
-    if (name === "window-quadrants") return 1300;
     if (name === "window-drag") return 1150;
     if (name === "window-polish") return 1050;
     if (name === "mouse-pointer") return 720;
@@ -1325,7 +1290,7 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
   };
 
   effect(() => {
-    if (!settingsWindowVisible()) return;
+    if (!settingsWindowVisible() || props.name === "window-resize") return;
     const ms = stepIntervalMs();
     const id = setInterval(() => {
       tick.set((untracked(tick) + 1) % 60);
@@ -1478,109 +1443,32 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
           }}
         </If>
 
-        {/* 2. window-quadrants: 3x3 cycling multi-quadrant stretch vs fixed bottom-right stretch */}
-        <If when={props.name === "window-quadrants" && st().resizeEnabled !== false}>
+        <If when={props.name === "window-resize" && st().resizeEnabled !== false}>
           {() => {
             const s = () => stage().scale;
-            const quadrants = () => (st().resizeMode ?? "quadrants") === "quadrants";
-            const qStep = () => tick() % 3; // 0: top-left, 1: right-edge, 2: bottom-right
-            const brExpanded = () => tick() % 2 === 1;
-
-            // Fixed top-left transformOrigin ("0% 0%") eliminates origin-swap jumps across quadrants.
-            // Base window rect is x: 314, y: 22, w: 204, h: 68.
-            const frameTx = () => (quadrants() && qStep() === 0 ? -22 * s() : 0);
-            const frameTy = () => (quadrants() && qStep() === 0 ? -12 * s() : 0);
-            const frameScaleX = () => {
-              if (!quadrants()) return brExpanded() ? 236 / 204 : 1.0;
-              return 226 / 204;
+            const band = (v: number) => v < 0.15 ? 0 : v > 0.85 ? 2 : 1;
+            const preview = (e: { position: { x: number; y: number } }) => {
+              const x = band(e.position.x / (260 * s()));
+              const y = band(e.position.y / (96 * s()));
+              resizeZone.set(y * 3 + x);
             };
-            const frameScaleY = () => {
-              if (!quadrants()) return brExpanded() ? 80 / 68 : 1.0;
-              return qStep() === 1 ? 1.0 : 80 / 68;
-            };
-
-            // Active quadrant cell highlight (quadrants mode only)
-            const cellX = () => (qStep() === 0 ? 315 : 451) * s();
-            const cellY = () => (qStep() === 0 ? 23 : qStep() === 1 ? 45.7 : 68.3) * s();
-
-            // Exact stretched corner/edge handle coordinate
-            const dotX = () => {
-              if (!quadrants()) return (brExpanded() ? 550 : 518) * s();
-              const step = qStep();
-              if (step === 0) return 292 * s();
-              if (step === 1) return 540 * s();
-              return 540 * s();
-            };
-            const dotY = () => {
-              if (!quadrants()) return (brExpanded() ? 102 : 90) * s();
-              const step = qStep();
-              if (step === 0) return 10 * s();
-              if (step === 1) return 56 * s();
-              return 102 * s();
-            };
-
+            const handle = () => resizeZone() === 4 ? 8 : resizeZone();
+            const labels = ["↖ 左上角", "↑ 上边", "↗ 右上角", "← 左边", "↘ 右下角", "→ 右边", "↙ 左下角", "↓ 下边", "↘ 右下角"];
             return (
-              <View style={{ pointerEvents: "none", position: "absolute", left: 0, top: 0, width: "100%", height: "100%" }}>
-                {/* Highlighted active quadrant cell (only in quadrants mode) */}
-                <If when={quadrants()}>
-                  <View
-                    style={{
-                      position: "absolute",
-                      left: 0,
-                      top: 0,
-                      width: 66 * s(),
-                      height: 20.5 * s(),
-                      borderRadius: 4.5 * s(),
-                      backgroundColor: accentFill(),
-                      transform: [{ translateX: cellX() }, { translateY: cellY() }],
-                      transitionProperty: "transform, opacity",
-                      transitionDuration: 520,
-                      transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
-                    }}
-                  />
-                </If>
-
-                {/* Live stretching flat window outline */}
-                <View
-                  style={{
-                    position: "absolute",
-                    left: 314 * s(),
-                    top: 22 * s(),
-                    width: 204 * s(),
-                    height: 68 * s(),
-                    borderRadius: 9 * s(),
-                    borderWidth: Math.max(1.1, 1.35 * s()),
-                    borderColor: accent(),
-                    backgroundColor: "transparent",
-                    transformOrigin: "0% 0%",
-                    transform: [
-                      { translateX: frameTx() },
-                      { translateY: frameTy() },
-                      { scaleX: frameScaleX() },
-                      { scaleY: frameScaleY() },
-                    ],
-                    transitionProperty: "transform",
-                    transitionDuration: 680,
-                    transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
-                  }}
-                />
-
-                {/* Corner/edge handle indicator dot */}
-                <View
-                  style={{
-                    position: "absolute",
-                    left: -4 * s(),
-                    top: -4 * s(),
-                    width: 8 * s(),
-                    height: 8 * s(),
-                    borderRadius: 999,
-                    backgroundColor: accent(),
-                    transform: [{ translateX: dotX() }, { translateY: dotY() }],
-                    transitionProperty: "transform",
-                    transitionDuration: 680,
-                    transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
-                  }}
-                />
+              <View
+                accessibilityLabel="缩放方向预览"
+                onMouseEnter={preview}
+                onMouseMove={preview}
+                onMouseLeave={() => resizeZone.set(4)}
+                style={{ position: "absolute", left: 299 * s(), top: 8 * s(), width: 260 * s(), height: 96 * s(), alignItems: "center", justifyContent: "center" }}
+              >
+                <View style={{ pointerEvents: "none", position: "absolute", left: 0, top: 0, width: "100%", height: "100%", borderRadius: 10 * s(), borderWidth: 1.4 * s(), borderColor: accent() }} />
+                <Text style={{ pointerEvents: "none", color: accent(), fontWeight: "600", fontSize: 14 * s() }}>{labels[resizeZone()]}</Text>
+                <View style={{
+                  pointerEvents: "none", position: "absolute", width: 10 * s(), height: 10 * s(),
+                  left: ((handle() % 3) * 130 - 5) * s(), top: (Math.floor(handle() / 3) * 48 - 5) * s(),
+                  backgroundColor: accent(), borderRadius: 999,
+                }} />
               </View>
             );
           }}

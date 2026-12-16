@@ -1,5 +1,5 @@
-import { Image, signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import { Image, type KeyEvent, signal, Text, View, type ViewRef } from "nsh";
+import { GlassInput } from "../ui/GlassInput";
 import {
   ACTION_TYPE_LABELS,
   type AlreadyFrontAction,
@@ -9,13 +9,12 @@ import {
   getTargetIconUri,
   hudPreviewGroupPath,
   hudPreviewOpen,
-  installedApps,
+  pickApplication,
   type LauncherActionType,
   type LauncherBinding,
   type LeaderKeyKind,
   openAccessibilitySettings,
   openInputMonitoringSettings,
-  refreshInstalledApps,
   removeLauncherBinding,
   removeLauncherChildBinding,
   requestAccessibilityPermission,
@@ -31,7 +30,6 @@ import {
 import {
   animateSectionLayout,
   liquidGlassSurface,
-  springMotion,
   usePalette,
 } from "../theme/tokens";
 import { AppExclusionPanel } from "../ui/AppExclusionPanel";
@@ -39,6 +37,7 @@ import { FeatureIllustration } from "../ui/FeatureIllustration";
 import { GlassButton } from "../ui/GlassButton";
 import { GlassCard, GlassDivider } from "../ui/GlassCard";
 import { GlassSegment } from "../ui/GlassSegment";
+import { GlassSelect } from "../ui/GlassSelect";
 import { GlassSlider } from "../ui/GlassSlider";
 import { GlassSwitch } from "../ui/GlassSwitch";
 import { Icon, type IconName } from "../ui/Icon";
@@ -83,8 +82,96 @@ const QUICK_FOLDER_PRESETS = [
 const KEY_CANDIDATES = [
   "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
   "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
-  "1", "2", "3", "4", "5", "6", "7", "8", "9",
+  "1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
 ];
+
+const RECORD_KEYS = [...KEY_CANDIDATES.map((key) => key.toLowerCase()), "escape"];
+
+function keyOwner(bindings: LauncherBinding[], editingId: string | null, key: string) {
+  return bindings.find((b) => b.id !== editingId && b.key.toUpperCase() === key);
+}
+
+function TriggerKeyPicker(props: {
+  value: string;
+  label: string;
+  owner: (key: string) => LauncherBinding | undefined;
+  onSelect: (key: string) => void;
+}) {
+  const pal = () => usePalette();
+  const recording = signal(false);
+  const expanded = signal(false);
+  const conflict = () => props.owner(props.value);
+  let recorder!: ViewRef;
+
+  const record = (event: KeyEvent) => {
+    if (!recording() || event.repeat) return;
+    if (event.key === "Escape") {
+      recording.set(false);
+      return;
+    }
+    const { control, alt, platform } = event.modifiers;
+    if (control || alt || platform) return;
+    // The launcher matches physical ANSI key positions, even with a different input source.
+    const key = event.code ? event.code.replace(/^(Key|Digit)/, "") : event.key.toUpperCase();
+    if (!KEY_CANDIDATES.includes(key)) return;
+    props.onSelect(key);
+    recording.set(false);
+  };
+
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <Text style={{ fontSize: 12, color: pal().textSecondary }}>{props.label}</Text>
+        <View
+          ref={recorder}
+          focusable
+          onBlur={() => recording.set(false)}
+          captureKeys={recording() ? RECORD_KEYS : "none"}
+          onKeyDown={record}
+        >
+          <GlassButton
+            label={recording() ? "请按字母或数字，Esc 取消" : `${props.value}  ·  录入按键`}
+            variant={recording() ? "primary" : "glass"}
+            accessibilityLabel={`录入${props.label}`}
+            onPress={() => {
+              recorder.focus();
+              recording.set(!recording());
+            }}
+          />
+        </View>
+        <View style={{ flex: 1 }} />
+        <GlassButton
+          compact
+          variant="subtle"
+          label={expanded() ? "收起键盘" : "展开键盘"}
+          onPress={() => {
+            recording.set(false);
+            expanded.set(!expanded());
+          }}
+        />
+      </View>
+      <If when={!!conflict()}>
+        <Text style={{ fontSize: 12, color: pal().warning }}>
+          {`${props.value} 已用于「${conflict()?.label}」，请换一个键`}
+        </Text>
+      </If>
+      <If when={expanded()}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
+          <Each of={KEY_CANDIDATES}>
+            {(k) => (
+              <GlassButton compact
+                label={k()} style={{ width: 36 }}
+                variant={props.value === k() ? "primary" : props.owner(k()) ? "warning" : "glass"}
+                accessibilityLabel={`${props.label} ${k()}`}
+                onPress={() => { recording.set(false); props.onSelect(k()); }}
+              />
+            )}
+          </Each>
+        </View>
+      </If>
+    </View>
+  );
+}
 
 function formatGroupPreview(binding: LauncherBinding): string {
   const children = binding.children ?? [];
@@ -200,6 +287,27 @@ function BindingIconBadge(props: { binding: LauncherBinding; size?: number }) {
   );
 }
 
+function ApplicationPicker(props: { onSelect: (name: string, target: string) => void }) {
+  const failed = signal(false);
+  const choose = async () => {
+    failed.set(false);
+    try {
+      const app = await pickApplication();
+      if (app) props.onSelect(app.name, app.bundleId);
+    } catch {
+      failed.set(true);
+    }
+  };
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+      <Text style={{ fontSize: 12, color: failed() ? usePalette().danger : usePalette().textSecondary }}>
+        {failed() ? "选择失败，请重试或手动输入 Bundle ID" : "选择应用自动填入，或手动输入 Bundle ID"}
+      </Text>
+      <GlassButton label="选择应用…" compact onPress={choose} />
+    </View>
+  );
+}
+
 export function SpaceLauncherPage() {
   const pal = () => usePalette();
   const l = () => config().launcher;
@@ -210,7 +318,6 @@ export function SpaceLauncherPage() {
   // Draft state for adding or editing a root shortcut binding / group.
   const editorOpen = signal(false);
   const editingBindingId = signal<string | null>(null);
-  const appPickerOpen = signal(false);
   const draftKey = signal("W");
   const draftType = signal<LauncherActionType>("app");
   const draftLabel = signal("");
@@ -220,7 +327,6 @@ export function SpaceLauncherPage() {
   const expandedGroupIds = signal<string[]>([]);
   const childEditorParentId = signal<string | null>(null);
   const editingChildId = signal<string | null>(null);
-  const childAppPickerOpen = signal(false);
   const childDraftKey = signal("D");
   const childDraftType = signal<LauncherActionType>("folder");
   const childDraftLabel = signal("");
@@ -228,6 +334,11 @@ export function SpaceLauncherPage() {
 
   const enabledGroups = () =>
     l().bindings.filter((b) => b.actionType === "group" && b.enabled);
+  const previewOptions = () => [
+    { value: "", label: "根层级" },
+    ...enabledGroups().map((group) => ({ value: group.id, label: `${group.key} · ${group.label}` })),
+  ];
+  const selectPreview = (id: string) => hudPreviewGroupPath.set(id ? [id] : []);
 
   const illustrationState = () => {
     const cfg = l();
@@ -255,7 +366,6 @@ export function SpaceLauncherPage() {
     if (currentlyExpanded && childEditorParentId() === id) {
       childEditorParentId.set(null);
       editingChildId.set(null);
-      childAppPickerOpen.set(false);
     }
   };
 
@@ -268,11 +378,7 @@ export function SpaceLauncherPage() {
     draftType.set("app");
     draftLabel.set("");
     draftTarget.set("");
-    appPickerOpen.set(false);
     editorOpen.set(true);
-    if (installedApps().length === 0) {
-      refreshInstalledApps();
-    }
   };
 
   const openEditBinding = (binding: LauncherBinding) => {
@@ -282,15 +388,16 @@ export function SpaceLauncherPage() {
     draftType.set(binding.actionType);
     draftLabel.set(binding.label);
     draftTarget.set(binding.target);
-    appPickerOpen.set(false);
     editorOpen.set(true);
-    if (installedApps().length === 0) {
-      refreshInstalledApps();
-    }
   };
 
-  const canSubmitRootDraft = () =>
-    draftType() === "group" ? Boolean(draftLabel().trim()) : Boolean(draftTarget().trim());
+  const rootOwner = (key: string) => keyOwner(l().bindings, editingBindingId(), key);
+  const childOwner = (key: string) => {
+    const parent = l().bindings.find((b) => b.id === childEditorParentId());
+    return keyOwner(parent?.children ?? [], editingChildId(), key);
+  };
+  const canSubmitRootDraft = () => !rootOwner(draftKey()) &&
+    (draftType() === "group" ? Boolean(draftLabel().trim()) : Boolean(draftTarget().trim()));
 
   const submitDraft = () => {
     if (!canSubmitRootDraft()) return;
@@ -322,7 +429,6 @@ export function SpaceLauncherPage() {
     }
     editingBindingId.set(null);
     editorOpen.set(false);
-    appPickerOpen.set(false);
   };
 
   const openChildEditor = (parent: LauncherBinding) => {
@@ -334,13 +440,9 @@ export function SpaceLauncherPage() {
     childDraftType.set("folder");
     childDraftLabel.set("");
     childDraftTarget.set("");
-    childAppPickerOpen.set(false);
     childEditorParentId.set(parent.id);
     if (!isGroupExpanded(parent.id)) {
       expandedGroupIds.update((list) => [...list, parent.id]);
-    }
-    if (installedApps().length === 0) {
-      refreshInstalledApps();
     }
   };
 
@@ -351,18 +453,14 @@ export function SpaceLauncherPage() {
     childDraftType.set(child.actionType === "group" ? "folder" : child.actionType);
     childDraftLabel.set(child.label);
     childDraftTarget.set(child.target);
-    childAppPickerOpen.set(false);
     childEditorParentId.set(parent.id);
     if (!isGroupExpanded(parent.id)) {
       expandedGroupIds.update((list) => [...list, parent.id]);
     }
-    if (installedApps().length === 0) {
-      refreshInstalledApps();
-    }
   };
 
   const submitChildDraft = (parentId: string) => {
-    if (!childDraftTarget().trim()) return;
+    if (!childDraftTarget().trim() || childOwner(childDraftKey())) return;
     animateSectionLayout();
     const parent = l().bindings.find((b) => b.id === parentId);
     const existingChildId = editingChildId();
@@ -379,7 +477,6 @@ export function SpaceLauncherPage() {
     });
     editingChildId.set(null);
     childEditorParentId.set(null);
-    childAppPickerOpen.set(false);
   };
 
   const handleRemoveBinding = (id: string) => {
@@ -644,7 +741,6 @@ export function SpaceLauncherPage() {
                 animateSectionLayout();
                 editingBindingId.set(null);
                 editorOpen.set(false);
-                appPickerOpen.set(false);
               } else {
                 openEditor();
               }
@@ -674,54 +770,12 @@ export function SpaceLauncherPage() {
                   : "添加新的快捷直达或分组"}
               </Text>
 
-              {/* Trigger letter picker */}
-              <View style={{ gap: 6 }}>
-                <Text style={{ fontSize: 12, color: pal().textSecondary }}>选择触发字母 / 数字</Text>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
-                  <Each of={KEY_CANDIDATES}>
-                    {(k) => {
-                      const active = () => draftKey() === k();
-                      const occupied = () =>
-                        l().bindings.some(
-                          (b) => b.id !== editingBindingId() && b.key.toUpperCase() === k(),
-                        );
-                      return (
-                        <Button
-                          onPress={() => draftKey.set(k())}
-                          accessibilityLabel={`按键 ${k()}`}
-                          style={{
-                            width: 30,
-                            height: 28,
-                            borderRadius: 8,
-                            borderCurve: "continuous",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            backgroundColor: active() ? pal().accent : pal().controlBg,
-                            borderWidth: 0.5,
-                            borderColor: active()
-                              ? pal().accentBorder
-                              : occupied()
-                                ? pal().warning
-                                : pal().controlBorder,
-                            ...springMotion(),
-                          }}
-                          activeStyle={{ opacity: 0.8, transform: [{ scale: 0.94 }] }}
-                        >
-                          <Text
-                            style={{
-                              fontSize: 11.5,
-                              fontWeight: "600",
-                              color: active() ? pal().textOnAccent : pal().textPrimary,
-                            }}
-                          >
-                            {k()}
-                          </Text>
-                        </Button>
-                      );
-                    }}
-                  </Each>
-                </View>
-              </View>
+              <TriggerKeyPicker
+                label="触发键"
+                value={draftKey()}
+                owner={rootOwner}
+                onSelect={(key) => draftKey.set(key)}
+              />
 
               {/* Action type */}
               <GlassSegment
@@ -729,67 +783,14 @@ export function SpaceLauncherPage() {
                 options={ACTION_TYPE_OPTIONS}
                 onChange={(nextType) => {
                   draftType.set(nextType);
-                  appPickerOpen.set(false);
                 }}
               />
 
-              {/* Quick installed macOS app picker */}
               <If when={draftType() === "app"}>
-                <View style={{ gap: 8 }}>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, color: pal().textSecondary }}>
-                      从已安装应用快速填入（或手动输入 Bundle ID）
-                    </Text>
-                    <GlassButton
-                      label={appPickerOpen() ? "收起应用列表" : "浏览应用"}
-                      variant="glass"
-                      compact
-                      onPress={() => {
-                        animateSectionLayout();
-                        const next = !appPickerOpen();
-                        appPickerOpen.set(next);
-                        if (next) refreshInstalledApps();
-                      }}
-                    />
-                  </View>
-                  <If when={appPickerOpen()}>
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                      <Each of={installedApps().slice(0, 36)} key={(a) => a.bundleId}>
-                        {(app) => (
-                          <Button
-                            onPress={() => {
-                              draftLabel.set(app().name);
-                              draftTarget.set(app().bundleId);
-                              appPickerOpen.set(false);
-                            }}
-                            accessibilityLabel={app().name}
-                            style={{
-                              paddingHorizontal: 10,
-                              paddingVertical: 5,
-                              borderRadius: 9,
-                              borderCurve: "continuous",
-                              backgroundColor: pal().controlBg,
-                              borderWidth: 0.5,
-                              borderColor: pal().controlBorder,
-                              ...springMotion(),
-                            }}
-                            activeStyle={{ opacity: 0.8, transform: [{ scale: 0.96 }] }}
-                          >
-                            <Text style={{ fontSize: 12, color: pal().textPrimary }}>
-                              {app().name}
-                            </Text>
-                          </Button>
-                        )}
-                      </Each>
-                    </View>
-                  </If>
-                </View>
+                <ApplicationPicker onSelect={(name, target) => {
+                  draftLabel.set(name);
+                  draftTarget.set(target);
+                }} />
               </If>
 
               {/* Quick common macOS folder chips */}
@@ -801,28 +802,14 @@ export function SpaceLauncherPage() {
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                     <Each of={QUICK_FOLDER_PRESETS} key={(p) => p.target}>
                       {(preset) => (
-                        <Button
+                        <GlassButton compact
+                          label={preset().label}
                           onPress={() => {
                             draftLabel.set(preset().label);
                             draftTarget.set(preset().target);
                           }}
                           accessibilityLabel={preset().label}
-                          style={{
-                            paddingHorizontal: 10,
-                            paddingVertical: 5,
-                            borderRadius: 9,
-                            borderCurve: "continuous",
-                            backgroundColor: pal().controlBg,
-                            borderWidth: 0.5,
-                            borderColor: pal().controlBorder,
-                            ...springMotion(),
-                          }}
-                          activeStyle={{ opacity: 0.8, transform: [{ scale: 0.96 }] }}
-                        >
-                          <Text style={{ fontSize: 12, color: pal().textPrimary }}>
-                            {preset().label}
-                          </Text>
-                        </Button>
+                        />
                       )}
                     </Each>
                   </View>
@@ -838,30 +825,18 @@ export function SpaceLauncherPage() {
 
               {/* Inputs */}
               <View style={{ flexDirection: "row", gap: 10 }}>
-                <Input
+                <GlassInput
                   value={draftLabel()}
                   placeholder={
                     draftType() === "group"
                       ? "分组名称（如 访达与目录）"
                       : "显示名称（如 Chrome）"
                   }
-                  onChange={(e) => draftLabel.set(e.value)}
-                  style={{
-                    flex: 1,
-                    height: 34,
-                    paddingHorizontal: 11,
-                    borderRadius: 10,
-                    borderCurve: "continuous",
-                    fontSize: 13,
-                    backgroundColor: pal().controlBg,
-                    borderWidth: 0.5,
-                    borderColor: pal().controlBorder,
-                    color: pal().textPrimary,
-                    placeholderColor: pal().textMuted,
-                  }}
+                  onChange={(value) => draftLabel.set(value)}
+                  flex={1}
                 />
                 <If when={draftType() !== "group"}>
-                  <Input
+                  <GlassInput
                     value={draftTarget()}
                     placeholder={
                       draftType() === "app"
@@ -872,20 +847,8 @@ export function SpaceLauncherPage() {
                             ? "~/Downloads"
                             : "open -a Terminal"
                     }
-                    onChange={(e) => draftTarget.set(e.value)}
-                    style={{
-                      flex: 1.5,
-                      height: 34,
-                      paddingHorizontal: 11,
-                      borderRadius: 10,
-                      borderCurve: "continuous",
-                      fontSize: 13,
-                      backgroundColor: pal().controlBg,
-                      borderWidth: 0.5,
-                      borderColor: pal().controlBorder,
-                      color: pal().textPrimary,
-                      placeholderColor: pal().textMuted,
-                    }}
+                    onChange={(value) => draftTarget.set(value)}
+                    flex={1.5}
                   />
                 </If>
               </View>
@@ -1049,94 +1012,30 @@ export function SpaceLauncherPage() {
                           <If
                             when={isGroup()}
                             else={
-                              <Button
+                              <GlassButton compact
+                                label="试运行" symbol="play.fill" style={{ width: 32 }}
                                 disabled={moduleDisabled()}
                                 onPress={() => testLauncherBinding(item())}
                                 accessibilityLabel={`试运行 ${item().label}`}
-                                style={{
-                                  width: 28,
-                                  height: 28,
-                                  borderRadius: 8,
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  backgroundColor: pal().segmentWellBg,
-                                  ...springMotion(),
-                                }}
-                                activeStyle={{ opacity: 0.75, transform: [{ scale: 0.92 }] }}
-                              >
-                                <Icon name="play" size={13} color={pal().textSecondary} />
-                              </Button>
+                              />
                             }
                           >
-                            <Button
+                            <GlassButton compact
+                              label={expanded() ? "收起 ⌄" : "展开 ›"}
                               onPress={() => toggleGroupExpanded(item().id)}
                               accessibilityLabel={
                                 expanded() ? `收起分组 ${item().label}` : `展开分组 ${item().label}`
                               }
-                              style={{
-                                flexDirection: "row",
-                                alignItems: "center",
-                                gap: 4,
-                                height: 28,
-                                paddingHorizontal: 9,
-                                borderRadius: 8,
-                                borderCurve: "continuous",
-                                backgroundColor: expanded()
-                                  ? pal().accentSoft
-                                  : pal().segmentWellBg,
-                                borderWidth: 0.5,
-                                borderColor: expanded()
-                                  ? pal().accentBorder
-                                  : pal().cardInnerDivider,
-                                ...springMotion(),
-                              }}
-                              activeStyle={{ opacity: 0.78, transform: [{ scale: 0.95 }] }}
-                            >
-                              <Text
-                                style={{
-                                  fontSize: 11.5,
-                                  fontWeight: "600",
-                                  color: expanded() ? pal().accent : pal().textSecondary,
-                                }}
-                              >
-                                {expanded() ? "收起" : "展开"}
-                              </Text>
-                              <Icon
-                                name={expanded() ? "chevronDown" : "chevronRight"}
-                                size={12}
-                                color={expanded() ? pal().accent : pal().textSecondary}
-                              />
-                            </Button>
+                            />
                           </If>
 
-                          <Button
+                          <GlassButton compact
+                            label="编辑" symbol="pencil" style={{ width: 32 }}
+                            variant={editingBindingId() === item().id ? "primary" : "glass"}
                             disabled={moduleDisabled()}
                             onPress={() => openEditBinding(item())}
                             accessibilityLabel={`编辑 ${item().label}`}
-                            style={{
-                              width: 28,
-                              height: 28,
-                              borderRadius: 8,
-                              alignItems: "center",
-                              justifyContent: "center",
-                              backgroundColor:
-                                editingBindingId() === item().id
-                                  ? pal().accentSoft
-                                  : pal().segmentWellBg,
-                              ...springMotion(),
-                            }}
-                            activeStyle={{ opacity: 0.75, transform: [{ scale: 0.92 }] }}
-                          >
-                            <Icon
-                              name="edit"
-                              size={13}
-                              color={
-                                editingBindingId() === item().id
-                                  ? pal().accent
-                                  : pal().textSecondary
-                              }
-                            />
-                          </Button>
+                          />
 
                           <GlassSwitch
                             checked={item().enabled}
@@ -1145,23 +1044,12 @@ export function SpaceLauncherPage() {
                             onChange={(checked) => toggleLauncherBinding(item().id, checked)}
                           />
 
-                          <Button
+                          <GlassButton compact
+                            label="删除" symbol="trash" variant="danger" style={{ width: 32 }}
                             disabled={moduleDisabled()}
                             onPress={() => handleRemoveBinding(item().id)}
                             accessibilityLabel={`删除 ${item().label}`}
-                            style={{
-                              width: 28,
-                              height: 28,
-                              borderRadius: 8,
-                              alignItems: "center",
-                              justifyContent: "center",
-                              backgroundColor: pal().dangerSoft,
-                              ...springMotion(),
-                            }}
-                            activeStyle={{ opacity: 0.75, transform: [{ scale: 0.92 }] }}
-                          >
-                            <Icon name="trash" size={13} color={pal().danger} />
-                          </Button>
+                          />
                         </View>
                       </View>
 
@@ -1205,7 +1093,6 @@ export function SpaceLauncherPage() {
                                   animateSectionLayout();
                                   childEditorParentId.set(null);
                                   editingChildId.set(null);
-                                  childAppPickerOpen.set(false);
                                 } else {
                                   openChildEditor(item());
                                 }
@@ -1238,56 +1125,12 @@ export function SpaceLauncherPage() {
                                   : `在「${item().key} · ${item().label}」分组内添加子快捷键`}
                               </Text>
 
-                              {/* Child key picker */}
-                              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4.5 }}>
-                                <Each of={KEY_CANDIDATES}>
-                                  {(k) => {
-                                    const active = () => childDraftKey() === k();
-                                    const occupied = () =>
-                                      childrenList().some(
-                                        (c) =>
-                                          c.id !== editingChildId() && c.key.toUpperCase() === k(),
-                                      );
-                                    return (
-                                      <Button
-                                        onPress={() => childDraftKey.set(k())}
-                                        accessibilityLabel={`子按键 ${k()}`}
-                                        style={{
-                                          width: 28,
-                                          height: 26,
-                                          borderRadius: 7,
-                                          borderCurve: "continuous",
-                                          alignItems: "center",
-                                          justifyContent: "center",
-                                          backgroundColor: active()
-                                            ? pal().accent
-                                            : pal().segmentWellBg,
-                                          borderWidth: 0.5,
-                                          borderColor: active()
-                                            ? pal().accentBorder
-                                            : occupied()
-                                              ? pal().warning
-                                              : pal().controlBorder,
-                                          ...springMotion(),
-                                        }}
-                                        activeStyle={{ opacity: 0.8, transform: [{ scale: 0.94 }] }}
-                                      >
-                                        <Text
-                                          style={{
-                                            fontSize: 11,
-                                            fontWeight: "600",
-                                            color: active()
-                                              ? pal().textOnAccent
-                                              : pal().textPrimary,
-                                          }}
-                                        >
-                                          {k()}
-                                        </Text>
-                                      </Button>
-                                    );
-                                  }}
-                                </Each>
-                              </View>
+                              <TriggerKeyPicker
+                                label="子按键"
+                                value={childDraftKey()}
+                                owner={childOwner}
+                                onSelect={(key) => childDraftKey.set(key)}
+                              />
 
                               {/* Child action type segment */}
                               <GlassSegment
@@ -1295,70 +1138,14 @@ export function SpaceLauncherPage() {
                                 options={CHILD_ACTION_TYPE_OPTIONS}
                                 onChange={(nextType) => {
                                   childDraftType.set(nextType);
-                                  childAppPickerOpen.set(false);
                                 }}
                               />
 
-                              {/* Quick app picker for child */}
                               <If when={childDraftType() === "app"}>
-                                <View style={{ gap: 7 }}>
-                                  <View
-                                    style={{
-                                      flexDirection: "row",
-                                      alignItems: "center",
-                                      justifyContent: "space-between",
-                                    }}
-                                  >
-                                    <Text style={{ fontSize: 11.5, color: pal().textSecondary }}>
-                                      从已安装应用快速填入
-                                    </Text>
-                                    <GlassButton
-                                      label={childAppPickerOpen() ? "收起列表" : "浏览应用"}
-                                      variant="glass"
-                                      compact
-                                      onPress={() => {
-                                        animateSectionLayout();
-                                        const next = !childAppPickerOpen();
-                                        childAppPickerOpen.set(next);
-                                        if (next) refreshInstalledApps();
-                                      }}
-                                    />
-                                  </View>
-                                  <If when={childAppPickerOpen()}>
-                                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                                      <Each of={installedApps().slice(0, 30)} key={(a) => a.bundleId}>
-                                        {(app) => (
-                                          <Button
-                                            onPress={() => {
-                                              childDraftLabel.set(app().name);
-                                              childDraftTarget.set(app().bundleId);
-                                              childAppPickerOpen.set(false);
-                                            }}
-                                            accessibilityLabel={app().name}
-                                            style={{
-                                              paddingHorizontal: 9,
-                                              paddingVertical: 4.5,
-                                              borderRadius: 8,
-                                              borderCurve: "continuous",
-                                              backgroundColor: pal().segmentWellBg,
-                                              borderWidth: 0.5,
-                                              borderColor: pal().controlBorder,
-                                              ...springMotion(),
-                                            }}
-                                            activeStyle={{
-                                              opacity: 0.8,
-                                              transform: [{ scale: 0.96 }],
-                                            }}
-                                          >
-                                            <Text style={{ fontSize: 11.5, color: pal().textPrimary }}>
-                                              {app().name}
-                                            </Text>
-                                          </Button>
-                                        )}
-                                      </Each>
-                                    </View>
-                                  </If>
-                                </View>
+                                <ApplicationPicker onSelect={(name, target) => {
+                                  childDraftLabel.set(name);
+                                  childDraftTarget.set(target);
+                                }} />
                               </If>
 
                               {/* Quick folder chips for child */}
@@ -1366,31 +1153,14 @@ export function SpaceLauncherPage() {
                                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                                   <Each of={QUICK_FOLDER_PRESETS} key={(p) => p.target}>
                                     {(preset) => (
-                                      <Button
+                                      <GlassButton compact
+                                        label={preset().label}
                                         onPress={() => {
                                           childDraftLabel.set(preset().label);
                                           childDraftTarget.set(preset().target);
                                         }}
                                         accessibilityLabel={preset().label}
-                                        style={{
-                                          paddingHorizontal: 9,
-                                          paddingVertical: 4.5,
-                                          borderRadius: 8,
-                                          borderCurve: "continuous",
-                                          backgroundColor: pal().segmentWellBg,
-                                          borderWidth: 0.5,
-                                          borderColor: pal().controlBorder,
-                                          ...springMotion(),
-                                        }}
-                                        activeStyle={{
-                                          opacity: 0.8,
-                                          transform: [{ scale: 0.96 }],
-                                        }}
-                                      >
-                                        <Text style={{ fontSize: 11.5, color: pal().textPrimary }}>
-                                          {preset().label}
-                                        </Text>
-                                      </Button>
+                                      />
                                     )}
                                   </Each>
                                 </View>
@@ -1398,25 +1168,13 @@ export function SpaceLauncherPage() {
 
                               {/* Child inputs */}
                               <View style={{ flexDirection: "row", gap: 9 }}>
-                                <Input
+                                <GlassInput
                                   value={childDraftLabel()}
                                   placeholder="显示名称（如 下载目录）"
-                                  onChange={(e) => childDraftLabel.set(e.value)}
-                                  style={{
-                                    flex: 1,
-                                    height: 32,
-                                    paddingHorizontal: 10,
-                                    borderRadius: 9,
-                                    borderCurve: "continuous",
-                                    fontSize: 12.5,
-                                    backgroundColor: pal().segmentWellBg,
-                                    borderWidth: 0.5,
-                                    borderColor: pal().controlBorder,
-                                    color: pal().textPrimary,
-                                    placeholderColor: pal().textMuted,
-                                  }}
+                                  onChange={(value) => childDraftLabel.set(value)}
+                                  flex={1}
                                 />
-                                <Input
+                                <GlassInput
                                   value={childDraftTarget()}
                                   placeholder={
                                     childDraftType() === "app"
@@ -1427,20 +1185,8 @@ export function SpaceLauncherPage() {
                                           ? "https://github.com"
                                           : "open ~/Downloads"
                                   }
-                                  onChange={(e) => childDraftTarget.set(e.value)}
-                                  style={{
-                                    flex: 1.5,
-                                    height: 32,
-                                    paddingHorizontal: 10,
-                                    borderRadius: 9,
-                                    borderCurve: "continuous",
-                                    fontSize: 12.5,
-                                    backgroundColor: pal().segmentWellBg,
-                                    borderWidth: 0.5,
-                                    borderColor: pal().controlBorder,
-                                    color: pal().textPrimary,
-                                    placeholderColor: pal().textMuted,
-                                  }}
+                                  onChange={(value) => childDraftTarget.set(value)}
+                                  flex={1.5}
                                 />
                               </View>
 
@@ -1453,7 +1199,7 @@ export function SpaceLauncherPage() {
                                   }
                                   variant="primary"
                                   compact
-                                  disabled={!childDraftTarget().trim()}
+                                  disabled={!childDraftTarget().trim() || !!childOwner(childDraftKey())}
                                   onPress={() => submitChildDraft(item().id)}
                                 />
                               </View>
@@ -1600,57 +1346,19 @@ export function SpaceLauncherPage() {
                                         gap: 7,
                                       }}
                                     >
-                                      <Button
+                                      <GlassButton compact
+                                        label="试运行" symbol="play.fill" style={{ width: 32 }}
                                         disabled={moduleDisabled()}
                                         onPress={() => testLauncherBinding(child())}
                                         accessibilityLabel={`试运行 ${child().label}`}
-                                        style={{
-                                          width: 26,
-                                          height: 26,
-                                          borderRadius: 7.5,
-                                          alignItems: "center",
-                                          justifyContent: "center",
-                                          backgroundColor: pal().segmentWellBg,
-                                          ...springMotion(),
-                                        }}
-                                        activeStyle={{
-                                          opacity: 0.75,
-                                          transform: [{ scale: 0.92 }],
-                                        }}
-                                      >
-                                        <Icon name="play" size={12} color={pal().textSecondary} />
-                                      </Button>
-                                      <Button
+                                      />
+                                      <GlassButton compact
+                                        label="编辑" symbol="pencil" style={{ width: 32 }}
+                                        variant={editingChildId() === child().id ? "primary" : "glass"}
                                         disabled={moduleDisabled()}
                                         onPress={() => openEditChildBinding(item(), child())}
                                         accessibilityLabel={`编辑 ${child().label}`}
-                                        style={{
-                                          width: 26,
-                                          height: 26,
-                                          borderRadius: 7.5,
-                                          alignItems: "center",
-                                          justifyContent: "center",
-                                          backgroundColor:
-                                            editingChildId() === child().id
-                                              ? pal().accentSoft
-                                              : pal().segmentWellBg,
-                                          ...springMotion(),
-                                        }}
-                                        activeStyle={{
-                                          opacity: 0.75,
-                                          transform: [{ scale: 0.92 }],
-                                        }}
-                                      >
-                                        <Icon
-                                          name="edit"
-                                          size={12}
-                                          color={
-                                            editingChildId() === child().id
-                                              ? pal().accent
-                                              : pal().textSecondary
-                                          }
-                                        />
-                                      </Button>
+                                      />
                                       <GlassSwitch
                                         checked={child().enabled}
                                         disabled={moduleDisabled()}
@@ -1659,7 +1367,8 @@ export function SpaceLauncherPage() {
                                           toggleLauncherChildBinding(item().id, child().id, checked)
                                         }
                                       />
-                                      <Button
+                                      <GlassButton compact
+                                        label="删除" symbol="trash" variant="danger" style={{ width: 32 }}
                                         disabled={moduleDisabled()}
                                         onPress={() => {
                                           animateSectionLayout();
@@ -1670,22 +1379,7 @@ export function SpaceLauncherPage() {
                                           removeLauncherChildBinding(item().id, child().id);
                                         }}
                                         accessibilityLabel={`删除 ${child().label}`}
-                                        style={{
-                                          width: 26,
-                                          height: 26,
-                                          borderRadius: 7.5,
-                                          alignItems: "center",
-                                          justifyContent: "center",
-                                          backgroundColor: pal().dangerSoft,
-                                          ...springMotion(),
-                                        }}
-                                        activeStyle={{
-                                          opacity: 0.75,
-                                          transform: [{ scale: 0.92 }],
-                                        }}
-                                      >
-                                        <Icon name="trash" size={12} color={pal().danger} />
-                                      </Button>
+                                      />
                                     </View>
                                   </View>
                                 )}
@@ -1758,72 +1452,14 @@ export function SpaceLauncherPage() {
               <Text style={{ fontSize: 12, fontWeight: "500", color: pal().textSecondary }}>
                 切换预览层级
               </Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                <Button
-                  onPress={() => hudPreviewGroupPath.set([])}
-                  accessibilityLabel="预览根层级"
-                  style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 4.5,
-                    borderRadius: 999,
-                    backgroundColor:
-                      hudPreviewGroupPath().length === 0 ? pal().accentSoft : pal().controlBg,
-                    borderWidth: 0.5,
-                    borderColor:
-                      hudPreviewGroupPath().length === 0
-                        ? pal().accentBorder
-                        : pal().controlBorder,
-                    ...springMotion(),
-                  }}
-                  activeStyle={{ opacity: 0.8, transform: [{ scale: 0.96 }] }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 11.5,
-                      fontWeight: "600",
-                      color:
-                        hudPreviewGroupPath().length === 0
-                          ? pal().accent
-                          : pal().textSecondary,
-                    }}
-                  >
-                    根层级
-                  </Text>
-                </Button>
-
-                <Each of={enabledGroups()} key={(g) => g.id}>
-                  {(grp) => {
-                    const active = () =>
-                      hudPreviewGroupPath().length === 1 &&
-                      hudPreviewGroupPath()[0] === grp().id;
-                    return (
-                      <Button
-                        onPress={() => hudPreviewGroupPath.set([grp().id])}
-                        accessibilityLabel={`预览分组 ${grp().label}`}
-                        style={{
-                          paddingHorizontal: 10,
-                          paddingVertical: 4.5,
-                          borderRadius: 999,
-                          backgroundColor: active() ? pal().accentSoft : pal().controlBg,
-                          borderWidth: 0.5,
-                          borderColor: active() ? pal().accentBorder : pal().controlBorder,
-                          ...springMotion(),
-                        }}
-                        activeStyle={{ opacity: 0.8, transform: [{ scale: 0.96 }] }}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 11.5,
-                            fontWeight: "600",
-                            color: active() ? pal().accent : pal().textSecondary,
-                          }}
-                        >
-                          {`${grp().key} · ${grp().label}`}
-                        </Text>
-                      </Button>
-                    );
-                  }}
-                </Each>
+              <View style={{ flex: 1 }}>
+                <If when={enabledGroups().length <= 3} else={
+                  <GlassSelect accessibilityLabel="切换预览层级" options={previewOptions()}
+                    value={hudPreviewGroupPath()[0] ?? ""} onChange={selectPreview} />
+                }>
+                  <GlassSegment options={previewOptions()}
+                    value={hudPreviewGroupPath()[0] ?? ""} onChange={selectPreview} />
+                </If>
               </View>
             </View>
           </If>

@@ -1,9 +1,7 @@
 import { signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
 import { refreshRunningApps, runningApps, toggleExcludedApp } from "../state/store";
-import { animateSectionLayout, springMotion, usePalette } from "../theme/tokens";
+import { animateSectionLayout, usePalette } from "../theme/tokens";
 import { GlassButton } from "./GlassButton";
-import { Icon } from "./Icon";
 
 export interface AppExclusionPanelProps {
   scope: "window" | "mouse" | "launcher";
@@ -54,29 +52,12 @@ export function AppExclusionPanel(props: AppExclusionPanelProps) {
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <Each of={props.excludedApps}>
             {(bundleId) => (
-              <Button
+              <GlassButton compact
+                label={`${bundleId()}  ×`}
                 disabled={props.disabled}
                 onPress={() => toggleExcludedApp(props.scope, bundleId())}
                 accessibilityLabel={`移除 ${bundleId()}`}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                  paddingHorizontal: 10,
-                  paddingVertical: 5,
-                  borderRadius: 999,
-                  backgroundColor: pal().controlBg,
-                  borderWidth: 0.5,
-                  borderColor: pal().controlBorder,
-                  ...springMotion(),
-                }}
-                activeStyle={{ opacity: 0.75, transform: [{ scale: 0.95 }] }}
-              >
-                <Text style={{ fontSize: 12, fontWeight: "500", color: pal().textPrimary }}>
-                  {bundleId()}
-                </Text>
-                <Icon name="close" size={12} color={pal().textMuted} />
-              </Button>
+              />
             )}
           </Each>
         </View>
@@ -113,37 +94,13 @@ export function AppExclusionPanel(props: AppExclusionPanelProps) {
                 {(app) => {
                   const excluded = () => props.excludedApps.includes(app().bundleId);
                   return (
-                    <Button
+                    <GlassButton compact
+                      label={`${excluded() ? "✓  " : ""}${app().name}`}
+                      disabled={props.disabled}
+                      variant={excluded() ? "primary" : "glass"}
                       onPress={() => toggleExcludedApp(props.scope, app().bundleId)}
                       accessibilityLabel={app().name}
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 5,
-                        paddingHorizontal: 10,
-                        paddingVertical: 5.5,
-                        borderRadius: 9,
-                        borderCurve: "continuous",
-                        backgroundColor: excluded() ? pal().accentSoft : pal().controlBg,
-                        borderWidth: 0.5,
-                        borderColor: excluded() ? pal().accentBorder : pal().controlBorder,
-                        ...springMotion(),
-                      }}
-                      activeStyle={{ opacity: 0.8, transform: [{ scale: 0.96 }] }}
-                    >
-                      <If when={excluded()}>
-                        <Icon name="check" size={12} color={pal().accent} />
-                      </If>
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          fontWeight: excluded() ? "600" : "500",
-                          color: excluded() ? pal().accent : pal().textPrimary,
-                        }}
-                      >
-                        {app().name}
-                      </Text>
-                    </Button>
+                    />
                   );
                 }}
               </Each>

@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
-import { Button } from "nsh/base";
+import { GlassButton } from "./GlassButton";
 import { formatModifiers, type ModifierMask } from "../state/store";
-import { springMotion, supportsLiquidGlass, usePalette } from "../theme/tokens";
+import { supportsLiquidGlass, usePalette } from "../theme/tokens";
 
 interface KeyDef {
   key: keyof ModifierMask;
@@ -72,51 +72,14 @@ export function ModifierPicker(props: ModifierPickerProps) {
           {(item) => {
             const active = () => props.value[item().key];
             return (
-              <Button
+              <GlassButton
+                label={`${item().symbol}  ${item().label}`}
+                variant={active() ? "primary" : "glass"}
+                style={{ flex: 1, height: 40 }}
                 disabled={props.disabled}
                 onPress={() => toggleKey(item().key)}
                 accessibilityLabel={item().label}
-                style={{
-                  flex: 1,
-                  paddingVertical: 10.5,
-                  paddingHorizontal: 10,
-                  borderRadius: 13,
-                  borderCurve: "continuous",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 6,
-                  backgroundColor: active() ? pal().navActiveBg : pal().controlBg,
-                  backgroundImage: active() ? pal().navActiveSheen : pal().pillSheen,
-                  glassEffect: supportsLiquidGlass() ? "clear" : "none",
-                  glassTintColor: active() ? pal().navActiveTint : pal().controlBg,
-                  borderWidth: active() ? 0.75 : 0.5,
-                  borderColor: active() ? pal().accentBorder : pal().controlBorder,
-                  borderTopColor: pal().cardTopSheen,
-                  boxShadow: pal().shadowPill,
-                  ...springMotion(),
-                }}
-                activeStyle={{ opacity: 0.84, transform: [{ scale: 0.96 }] }}
-              >
-                <Text
-                  style={{
-                    fontSize: 14,
-                    fontWeight: "600",
-                    color: active() ? pal().accent : pal().textSecondary,
-                  }}
-                >
-                  {item().symbol}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 12.5,
-                    fontWeight: active() ? "600" : "500",
-                    color: active() ? pal().textPrimary : pal().textSecondary,
-                  }}
-                >
-                  {item().label}
-                </Text>
-              </Button>
+              />
             );
           }}
         </Each>

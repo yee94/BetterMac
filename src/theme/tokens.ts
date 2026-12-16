@@ -26,9 +26,6 @@ export interface BetterMacPalette {
   pillDangerSheen: string;
   pillDangerTint: string;
   segmentWellBg: string;
-  segmentActiveBg: string;
-  segmentActiveSheen: string;
-  segmentActiveBorder: string;
   navActiveBg: string;
   navActiveTint: string;
   navActiveSheen: string;
@@ -47,7 +44,6 @@ export interface BetterMacPalette {
   danger: string;
   dangerSoft: string;
   switchOffTrack: string;
-  switchOnTrack: string;
   switchThumb: string;
   shadowCard: string;
   shadowPill: string;
@@ -70,19 +66,18 @@ export function usePalette(): BetterMacPalette {
   if (dark) {
     return {
       isDark: true,
-      // Deep pure obsidian glass canvas — zero blue wash, understated neutral graphite depth
-      canvasBg: "rgba(9, 9, 11, 0.84)",
+      canvasBg: "rgba(9, 9, 11, 0.90)",
       canvasGradient:
-        "radial-gradient(circle at 18% 6%, rgba(255, 255, 255, 0.042) 0%, transparent 46%), radial-gradient(circle at 86% 92%, rgba(255, 255, 255, 0.024) 0%, transparent 48%)",
-      sidebarBg: "rgba(18, 18, 20, 0.68)",
-      sidebarTint: "rgba(15, 15, 17, 0.56)",
+        "radial-gradient(circle at 18% 6%, rgba(255, 255, 255, 0.035) 0%, transparent 52%)",
+      sidebarBg: "rgba(18, 18, 20, 0.78)",
+      sidebarTint: "rgba(16, 16, 18, 0.58)",
       sidebarSheen:
         "linear-gradient(168deg, rgba(255, 255, 255, 0.068) 0%, rgba(255, 255, 255, 0.012) 42%, rgba(0, 0, 0, 0.14) 100%)",
       sidebarBorder: "rgba(255, 255, 255, 0.105)",
       sidebarTopSheen: "rgba(255, 255, 255, 0.24)",
-      sidebarShadow: "0 20px 48px rgba(0, 0, 0, 0.52), 0 1px 0 rgba(255, 255, 255, 0.09) inset",
-      cardBg: "rgba(20, 20, 22, 0.66)",
-      cardGlassTint: "rgba(18, 18, 20, 0.52)",
+      sidebarShadow: "0 12px 32px rgba(0, 0, 0, 0.22), 0 1px 0 rgba(255, 255, 255, 0.09) inset",
+      cardBg: "rgba(25, 25, 28, 0.78)",
+      cardGlassTint: "rgba(23, 23, 26, 0.60)",
       cardSheen:
         "linear-gradient(160deg, rgba(255, 255, 255, 0.058) 0%, rgba(255, 255, 255, 0.008) 46%, rgba(255, 255, 255, 0.02) 100%)",
       cardBorder: "rgba(255, 255, 255, 0.095)",
@@ -95,44 +90,37 @@ export function usePalette(): BetterMacPalette {
       controlBorder: "rgba(255, 255, 255, 0.125)",
       pillSheen:
         "linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 55%, rgba(255, 255, 255, 0.04) 100%)",
-      // Elevated frosted titanium primary glass button on dark obsidian (never blinding solid white)
       pillPrimarySheen:
-        "linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.11) 56%, rgba(255, 255, 255, 0.16) 100%)",
-      pillPrimaryTint: "rgba(255, 255, 255, 0.16)",
+        "linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(0, 48, 128, 0.10) 100%)",
+      pillPrimaryTint: "#0967D4",
       pillDangerSheen:
         "linear-gradient(180deg, rgba(248, 113, 113, 0.22) 0%, rgba(220, 38, 38, 0.14) 100%)",
       pillDangerTint: "rgba(239, 68, 68, 0.20)",
       segmentWellBg: "rgba(0, 0, 0, 0.42)",
-      segmentActiveBg: "rgba(255, 255, 255, 0.13)",
-      segmentActiveSheen:
-        "linear-gradient(180deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.035) 100%)",
-      segmentActiveBorder: "rgba(255, 255, 255, 0.20)",
-      // Restrained smoked-glass active nav highlight (no milky grey stacking)
-      navActiveBg: "rgba(255, 255, 255, 0.085)",
-      navActiveTint: "rgba(255, 255, 255, 0.06)",
+      navActiveBg: "rgba(36, 130, 255, 0.28)",
+      navActiveTint: "rgba(36, 130, 255, 0.20)",
       navActiveSheen:
         "linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.03) 100%)",
       navHoverBg: "rgba(255, 255, 255, 0.045)",
       textPrimary: "rgba(250, 250, 250, 0.95)",
-      textSecondary: "rgba(212, 212, 216, 0.72)",
-      textMuted: "rgba(161, 161, 170, 0.60)",
-      textOnAccent: "#09090B",
-      accent: "#ECECF0",
-      accentSoft: "rgba(255, 255, 255, 0.095)",
-      accentBorder: "rgba(255, 255, 255, 0.22)",
+      textSecondary: "#C6D0DE",
+      textMuted: "#A2AFC1",
+      textOnAccent: "#08203C",
+      accent: "#8BC6FF",
+      accentSoft: "rgba(52, 146, 255, 0.16)",
+      accentBorder: "rgba(105, 181, 255, 0.44)",
       success: "#6EE0B2",
       successSoft: "rgba(110, 224, 178, 0.095)",
-      warning: "#D4AC72",
-      warningSoft: "rgba(255, 255, 255, 0.055)",
+      warning: "#FFCA78",
+      warningSoft: "rgba(255, 171, 46, 0.12)",
       danger: "#F87171",
       dangerSoft: "rgba(248, 113, 113, 0.13)",
-      switchOffTrack: "rgba(255, 255, 255, 0.11)",
-      switchOnTrack: "rgba(255, 255, 255, 0.34)",
+      switchOffTrack: "rgba(220, 231, 246, 0.19)",
       switchThumb: "#FFFFFF",
-      shadowCard: "0 16px 40px rgba(0, 0, 0, 0.44), 0 1px 0 rgba(255, 255, 255, 0.08) inset",
+      shadowCard: "0 10px 28px rgba(0, 0, 0, 0.20), 0 1px 0 rgba(255, 255, 255, 0.08) inset",
       shadowPill: "0 3px 12px rgba(0, 0, 0, 0.28), 0 1px 0 rgba(255, 255, 255, 0.13) inset",
       shadowThumb: "0 1.5px 4px rgba(0, 0, 0, 0.42)",
-      popupBg: "rgba(20, 20, 22, 0.94)",
+      popupBg: "rgba(26, 26, 29, 0.96)",
     };
   }
 
@@ -163,36 +151,31 @@ export function usePalette(): BetterMacPalette {
     pillSheen:
       "linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(250, 250, 250, 0.52) 55%, rgba(244, 244, 245, 0.68) 100%)",
     pillPrimarySheen:
-      "linear-gradient(180deg, rgba(52, 52, 58, 0.96) 0%, rgba(24, 24, 27, 0.96) 55%, rgba(9, 9, 11, 0.98) 100%)",
-    pillPrimaryTint: "rgba(24, 24, 27, 0.82)",
+      "linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(0, 48, 128, 0.10) 100%)",
+    pillPrimaryTint: "#0064CE",
     pillDangerSheen:
       "linear-gradient(180deg, rgba(254, 205, 211, 0.72) 0%, rgba(251, 113, 133, 0.28) 100%)",
     pillDangerTint: "rgba(225, 29, 72, 0.14)",
     segmentWellBg: "rgba(24, 24, 27, 0.055)",
-    segmentActiveBg: "rgba(255, 255, 255, 0.90)",
-    segmentActiveSheen:
-      "linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 248, 250, 0.82) 100%)",
-    segmentActiveBorder: "rgba(24, 24, 27, 0.085)",
-    navActiveBg: "rgba(24, 24, 27, 0.075)",
-    navActiveTint: "rgba(24, 24, 27, 0.08)",
+    navActiveBg: "rgba(0, 122, 255, 0.14)",
+    navActiveTint: "rgba(0, 122, 255, 0.10)",
     navActiveSheen:
-      "linear-gradient(135deg, rgba(255, 255, 255, 0.88) 0%, rgba(244, 244, 245, 0.56) 62%, rgba(228, 228, 231, 0.42) 100%)",
+      "linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(0, 122, 255, 0.04) 100%)",
     navHoverBg: "rgba(24, 24, 27, 0.04)",
     textPrimary: "#18181B",
     textSecondary: "#52525B",
     textMuted: "#71717A",
     textOnAccent: "#FAFAFA",
-    accent: "#18181B",
-    accentSoft: "rgba(24, 24, 27, 0.075)",
-    accentBorder: "rgba(24, 24, 27, 0.18)",
+    accent: "#005DBF",
+    accentSoft: "rgba(0, 122, 255, 0.09)",
+    accentBorder: "rgba(0, 105, 225, 0.28)",
     success: "#059669",
     successSoft: "rgba(16, 185, 129, 0.11)",
-    warning: "#B07428",
-    warningSoft: "rgba(24, 24, 27, 0.055)",
+    warning: "#925000",
+    warningSoft: "rgba(255, 159, 10, 0.14)",
     danger: "#E11D48",
     dangerSoft: "rgba(225, 29, 72, 0.10)",
     switchOffTrack: "rgba(24, 24, 27, 0.15)",
-    switchOnTrack: "#1C1C1F",
     switchThumb: "#FFFFFF",
     shadowCard: "0 10px 28px rgba(24, 24, 27, 0.055), 0 1px 0 rgba(255, 255, 255, 0.94) inset",
     shadowPill: "0 3px 10px rgba(24, 24, 27, 0.065), 0 1px 0 rgba(255, 255, 255, 0.92) inset",
@@ -242,7 +225,7 @@ export function liquidGlassPill(
     return {
       borderRadius: radius,
       borderCurve: "continuous",
-      backgroundColor: pal.isDark ? "rgba(255, 255, 255, 0.14)" : pal.accent,
+      backgroundColor: pal.pillPrimaryTint,
       backgroundImage: pal.pillPrimarySheen,
       glassEffect: glass ? "clear" : "none",
       glassTintColor: pal.pillPrimaryTint,

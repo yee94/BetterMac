@@ -305,6 +305,22 @@ export function MouseEnhancePage() {
         </View>
       </GlassCard>
 
+      <GlassCard title="Control + 右键手势" subtitle="按住 Control 和鼠标右键滑动，效果与按 Control + 方向键一致。">
+        <SettingRow
+          title="四向滑动"
+          description="↑ 调度中心　↓ 当前应用窗口　← 上一个桌面　→ 下一个桌面"
+          disabled={moduleDisabled()}
+          right={
+            <GlassSwitch
+              checked={m().controlRightGestures}
+              disabled={moduleDisabled()}
+              accessibilityLabel="启用 Control + 右键手势"
+              onChange={(v) => updateMouseConfig({ controlRightGestures: v })}
+            />
+          }
+        />
+      </GlassCard>
+
       {/* Button mapping with side-button diagram */}
       <GlassCard title="鼠标按键映射" subtitle="为侧键与中键绑定常用系统与导航动作。">
         <View style={{ gap: 14 }}>

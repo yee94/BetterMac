@@ -175,6 +175,9 @@ unsafe extern "C" {
     ) -> CFMachPortRef;
     pub fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
     pub fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
+    pub fn CGEventCreateCopy(event: CGEventRef) -> CGEventRef;
+    pub fn CGEventSetType(event: CGEventRef, kind: CGEventType);
+    pub fn CGEventTapPostEvent(proxy: CGEventTapProxy, event: CGEventRef);
     pub fn CGEventGetFlags(event: CGEventRef) -> CGEventFlags;
     pub fn CGEventSetFlags(event: CGEventRef, flags: CGEventFlags);
     pub fn CGEventGetIntegerValueField(event: CGEventRef, field: CGEventField) -> i64;
@@ -274,6 +277,13 @@ unsafe extern "C" {
     pub fn mach_task_self() -> mach_port_t;
     pub fn pthread_main_np() -> std::ffi::c_int;
     pub static mut _dispatch_main_q: dispatch_queue_s;
+    pub fn dispatch_time(when: u64, delta: i64) -> u64;
+    pub fn dispatch_after_f(
+        when: u64,
+        queue: *mut dispatch_queue_s,
+        context: *mut c_void,
+        work: unsafe extern "C" fn(*mut c_void),
+    );
     pub fn dispatch_async_f(
         queue: *mut dispatch_queue_s,
         context: *mut c_void,

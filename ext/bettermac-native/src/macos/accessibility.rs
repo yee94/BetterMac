@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::process::Command;
 use std::ptr;
+use std::sync::Arc;
 
 use crate::config::RunningAppInfo;
 use crate::geometry::{Point2D, Size2D};
@@ -286,10 +287,20 @@ pub fn hide_if_frontmost(target_bundle_id: &str) -> bool {
         if app.is_null() {
             return false;
         }
-        let Some(front_id) = nsstring_prop(app, c"bundleIdentifier") else {
-            return false;
+        let matches_bundle = nsstring_prop(app, c"bundleIdentifier")
+            .is_some_and(|id| id.eq_ignore_ascii_case(target_bundle_id));
+        let matches_name = nsstring_prop(app, c"localizedName")
+            .is_some_and(|name| name.eq_ignore_ascii_case(target_bundle_id));
+        let matches_path = {
+            let sel_url = sel_registerName(c"bundleURL".as_ptr());
+            let url = msg_id(app, sel_url);
+            !url.is_null()
+                && nsstring_prop(url, c"path").is_some_and(|p| {
+                    p.trim_end_matches('/')
+                        .eq_ignore_ascii_case(target_bundle_id.trim_end_matches('/'))
+                })
         };
-        if !front_id.eq_ignore_ascii_case(target_bundle_id) {
+        if !(matches_bundle || matches_name || matches_path) {
             return false;
         }
         let sel_hide = sel_registerName(c"hide".as_ptr());
@@ -299,50 +310,13 @@ pub fn hide_if_frontmost(target_bundle_id: &str) -> bool {
     }
 }
 
-/// Scan standard macOS Applications folders and running apps to build a deduplicated app catalog.
-pub fn get_installed_apps() -> Vec<RunningAppInfo> {
-    let mut map = BTreeMap::<String, String>::new();
-
-    for running in get_running_apps() {
-        map.entry(running.bundle_id).or_insert(running.name);
+pub fn launcher_app_info(path: &std::path::Path) -> Option<RunningAppInfo> {
+    if !path.extension()?.eq_ignore_ascii_case("app") || !path.is_dir() {
+        return None;
     }
-
-    let mut dirs = vec![
-        std::path::PathBuf::from("/Applications"),
-        std::path::PathBuf::from("/System/Applications"),
-        std::path::PathBuf::from("/System/Applications/Utilities"),
-    ];
-    if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(std::path::PathBuf::from(home).join("Applications"));
-    }
-
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("app") {
-                continue;
-            }
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let bundle_id =
-                read_app_bundle_id(&path).unwrap_or_else(|| path.to_string_lossy().into_owned());
-            if bundle_id == "com.yee.bettermac" {
-                continue;
-            }
-            map.entry(bundle_id).or_insert_with(|| stem.to_owned());
-        }
-    }
-
-    let mut list: Vec<RunningAppInfo> = map
-        .into_iter()
-        .map(|(bundle_id, name)| RunningAppInfo { name, bundle_id })
-        .collect();
-    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    list
+    let name = path.file_stem()?.to_str()?.to_owned();
+    let bundle_id = read_app_bundle_id(path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+    Some(RunningAppInfo { name, bundle_id })
 }
 
 pub fn read_app_bundle_id(app_path: &std::path::Path) -> Option<String> {
@@ -388,14 +362,36 @@ pub struct AxWindow {
     enhanced_ui_was_enabled: bool,
 }
 
-// SAFETY: AXUIElementRef is thread-safe for Accessibility IPC calls in macOS.
-// `suspend_enhanced_ui` runs before wrapping in `Arc<AxWindow>`, all `&self`
-// methods perform only thread-safe AX IPC, and `restore_enhanced_ui` runs
-// exclusively inside `Drop::drop(&mut self)` once the final `Arc` is dropped.
+// SAFETY: AX handles support cross-thread IPC. Local writes go through perform_write.
+// Enhanced UI is only changed for remote apps, before sharing and after the last drop.
 unsafe impl Send for AxWindow {}
 unsafe impl Sync for AxWindow {}
 
 impl AxWindow {
+    pub fn is_local(&self) -> bool {
+        self.pid == std::process::id() as i32
+    }
+
+    // In-process AX writes invoke AppKit directly on the calling thread. Keep the
+    // window alive until the main queue runs the write without blocking the event tap.
+    pub fn perform_write<F>(self: &Arc<Self>, write: F)
+    where
+        F: FnOnce(&AxWindow) + Send + 'static,
+    {
+        if !self.is_local() || unsafe { pthread_main_np() != 0 } {
+            write(self);
+            return;
+        }
+        unsafe extern "C" fn run<F: FnOnce(&AxWindow)>(ctx: *mut c_void) {
+            let (window, write) = unsafe { *Box::from_raw(ctx.cast::<(Arc<AxWindow>, F)>()) };
+            write(&window);
+        }
+        let ctx = Box::into_raw(Box::new((Arc::clone(self), write)));
+        unsafe {
+            dispatch_async_f(ptr::addr_of_mut!(_dispatch_main_q), ctx.cast(), run::<F>);
+        }
+    }
+
     /// Lightweight lookup of the owning application's bundle ID beneath `(x, y)`
     /// without allocating an `AXUIElementCreateApplication` handle.
     pub fn bundle_id_under_cursor(x: f64, y: f64) -> Option<String> {
@@ -653,14 +649,10 @@ mod tests {
     }
 
     #[test]
-    fn installed_apps_catalog_includes_system_apps() {
-        let apps = get_installed_apps();
-        assert!(!apps.is_empty(), "macOS should report installed apps");
-        assert!(
-            apps.iter()
-                .any(|a| a.bundle_id.eq_ignore_ascii_case("com.apple.Safari")
-                    || a.bundle_id.eq_ignore_ascii_case("com.apple.Terminal")),
-            "expected Safari or Terminal in installed apps catalog"
-        );
+    fn launcher_selection_reads_the_selected_bundle_only() {
+        let app = launcher_app_info(std::path::Path::new("/System/Applications/Utilities/Terminal.app")).unwrap();
+        assert_eq!(app.name, "Terminal");
+        assert_eq!(app.bundle_id, "com.apple.Terminal");
+        assert!(launcher_app_info(std::path::Path::new("/Applications")).is_none());
     }
 }

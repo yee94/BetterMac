@@ -1,5 +1,3 @@
-use crate::config::ResizeAnchorMode;
-
 /// 2D point in macOS global display coordinates (top-left origin).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point2D {
@@ -38,8 +36,7 @@ pub enum WindowFrameOp {
     Resize {
         origin: Point2D,
         size: Size2D,
-        move_origin: bool,
-        shrinking: bool,
+        edges: ResizeEdges,
     },
     Restore {
         origin: Point2D,
@@ -67,20 +64,32 @@ pub fn compute_window_frame_op(
         WindowOpKind::Resize(edges) => {
             let (origin, size) =
                 compute_resized_frame(initial_origin, initial_size, dx, dy, edges, min_size);
-            let move_origin = edges.left || edges.top;
-            let shrinking =
-                size.width < initial_size.width || size.height < initial_size.height;
             WindowFrameOp::Resize {
                 origin,
                 size,
-                move_origin,
-                shrinking,
+                edges,
             }
         }
     }
 }
 
 impl ResizeEdges {
+    /// Keep the opposite edge fixed when the app rounds or clamps the requested size.
+    pub fn adjusted_origin(self, origin: Point2D, requested: Size2D, actual: Size2D) -> Point2D {
+        Point2D {
+            x: if self.left {
+                origin.x + requested.width - actual.width
+            } else {
+                origin.x
+            },
+            y: if self.top {
+                origin.y + requested.height - actual.height
+            } else {
+                origin.y
+            },
+        }
+    }
+
     pub const BOTTOM_RIGHT: Self = Self {
         left: false,
         right: true,
@@ -90,41 +99,24 @@ impl ResizeEdges {
 }
 
 /// Determine which edges/corners to pull based on cursor position inside the window.
-/// In `Quadrants` mode, uses a 3×3 grid where outer thirds grab their respective
-/// edges/corners and the center cell defaults to bottom-right for predictable resizing.
-pub fn detect_resize_edges(
-    origin: Point2D,
-    size: Size2D,
-    cursor: Point2D,
-    mode: ResizeAnchorMode,
-) -> ResizeEdges {
-    if mode == ResizeAnchorMode::BottomRight || size.width <= 1.0 || size.height <= 1.0 {
+/// Only the outer 15% of each axis grabs an edge. The center always pulls bottom-right.
+pub fn detect_resize_edges(origin: Point2D, size: Size2D, cursor: Point2D) -> ResizeEdges {
+    const BAND: f64 = 0.15;
+    if size.width <= 1.0 || size.height <= 1.0 {
         return ResizeEdges::BOTTOM_RIGHT;
     }
-
-    let rx = ((cursor.x - origin.x) / size.width).clamp(0.0, 1.0);
-    let ry = ((cursor.y - origin.y) / size.height).clamp(0.0, 1.0);
-
-    let left = rx < 1.0 / 3.0;
-    let right = rx > 2.0 / 3.0;
-    let top = ry < 1.0 / 3.0;
-    let bottom = ry > 2.0 / 3.0;
-
-    if !left && !right && !top && !bottom {
-        // Center region: use nearest quadrant corner so user can always resize diagonally.
-        ResizeEdges {
-            left: rx < 0.5,
-            right: rx >= 0.5,
-            top: ry < 0.5,
-            bottom: ry >= 0.5,
-        }
+    let rx = (cursor.x - origin.x) / size.width;
+    let ry = (cursor.y - origin.y) / size.height;
+    let edges = ResizeEdges {
+        left: rx < BAND,
+        right: rx > 1.0 - BAND,
+        top: ry < BAND,
+        bottom: ry > 1.0 - BAND,
+    };
+    if edges.left || edges.right || edges.top || edges.bottom {
+        edges
     } else {
-        ResizeEdges {
-            left,
-            right,
-            top,
-            bottom,
-        }
+        ResizeEdges::BOTTOM_RIGHT
     }
 }
 
@@ -175,63 +167,75 @@ mod tests {
     use super::*;
 
     #[test]
-    fn detects_top_left_and_top_edge_quadrants() {
-        let origin = Point2D { x: 100.0, y: 100.0 };
+    fn edge_bands_choose_eight_directions_and_center_always_pulls_bottom_right() {
+        let origin = Point2D {
+            x: -500.0,
+            y: 120.0,
+        };
         let size = Size2D {
-            width: 900.0,
+            width: 1000.0,
             height: 600.0,
         };
-
-        let tl = detect_resize_edges(
-            origin,
-            size,
-            Point2D { x: 150.0, y: 140.0 },
-            ResizeAnchorMode::Quadrants,
-        );
-        assert!(tl.left && tl.top && !tl.right && !tl.bottom);
-
-        let top = detect_resize_edges(
-            origin,
-            size,
-            Point2D { x: 550.0, y: 150.0 },
-            ResizeAnchorMode::Quadrants,
-        );
-        assert!(top.top && !top.left && !top.right && !top.bottom);
+        let at = |x, y| {
+            detect_resize_edges(
+                origin,
+                size,
+                Point2D {
+                    x: origin.x + x,
+                    y: origin.y + y,
+                },
+            )
+        };
+        for (y, row) in [
+            (89.0, [(-1, -1), (0, -1), (1, -1)]),
+            (300.0, [(-1, 0), (1, 1), (1, 0)]),
+            (511.0, [(-1, 1), (0, 1), (1, 1)]),
+        ] {
+            for (x, (dx, dy)) in [149.0, 500.0, 851.0].into_iter().zip(row) {
+                assert_eq!(
+                    at(x, y),
+                    ResizeEdges {
+                        left: dx < 0,
+                        right: dx > 0,
+                        top: dy < 0,
+                        bottom: dy > 0,
+                    }
+                );
+            }
+        }
+        for (x, y) in [
+            (150.0, 90.0),
+            (850.0, 510.0),
+            (210.0, 132.0),
+            (495.0, 299.0),
+        ] {
+            assert_eq!(at(x, y), ResizeEdges::BOTTOM_RIGHT);
+        }
     }
 
     #[test]
-    fn bottom_right_mode_always_returns_bottom_right_from_anywhere() {
-        let origin = Point2D { x: 100.0, y: 100.0 };
+    fn top_left_resize_keeps_opposite_corner_when_app_enforces_minimum_size() {
+        let start = Point2D { x: 100.0, y: 80.0 };
         let size = Size2D {
-            width: 900.0,
+            width: 1000.0,
+            height: 700.0,
+        };
+        let edges = detect_resize_edges(start, size, start);
+        let min = Size2D {
+            width: 180.0,
+            height: 120.0,
+        };
+        let actual = Size2D {
+            width: 880.0,
             height: 600.0,
         };
-        let top_left_cursor = Point2D { x: 110.0, y: 110.0 };
-        let edges = detect_resize_edges(origin, size, top_left_cursor, ResizeAnchorMode::BottomRight);
-        assert_eq!(edges, ResizeEdges::BOTTOM_RIGHT);
-    }
-
-    #[test]
-    fn detects_all_nine_quadrant_regions() {
-        let origin = Point2D { x: 0.0, y: 0.0 };
-        let size = Size2D {
-            width: 900.0,
-            height: 600.0,
-        };
-        // Top-right corner
-        let tr = detect_resize_edges(origin, size, Point2D { x: 850.0, y: 50.0 }, ResizeAnchorMode::Quadrants);
-        assert!(tr.right && tr.top && !tr.left && !tr.bottom);
-        // Bottom-left corner
-        let bl = detect_resize_edges(origin, size, Point2D { x: 50.0, y: 550.0 }, ResizeAnchorMode::Quadrants);
-        assert!(bl.left && bl.bottom && !bl.right && !bl.top);
-        // Right edge only
-        let r = detect_resize_edges(origin, size, Point2D { x: 850.0, y: 300.0 }, ResizeAnchorMode::Quadrants);
-        assert!(r.right && !r.left && !r.top && !r.bottom);
-        // Center region picks nearest diagonal corner
-        let center_br = detect_resize_edges(origin, size, Point2D { x: 460.0, y: 310.0 }, ResizeAnchorMode::Quadrants);
-        assert!(center_br.right && center_br.bottom);
-        let center_tl = detect_resize_edges(origin, size, Point2D { x: 440.0, y: 290.0 }, ResizeAnchorMode::Quadrants);
-        assert!(center_tl.left && center_tl.top);
+        for delta in [130.0, 400.0, 900.0, 145.0] {
+            let (origin, requested) = compute_resized_frame(start, size, delta, delta, edges, min);
+            assert_eq!(
+                edges.adjusted_origin(origin, requested, actual),
+                Point2D { x: 220.0, y: 180.0 }
+            );
+        }
     }
 
     #[test]
@@ -252,7 +256,8 @@ mod tests {
             bottom: false,
         };
 
-        let (new_origin, new_size) = compute_resized_frame(origin, size, 500.0, 0.0, edges, min_size);
+        let (new_origin, new_size) =
+            compute_resized_frame(origin, size, 500.0, 0.0, edges, min_size);
         assert_eq!(new_size.width, 180.0);
         assert_eq!(new_origin.x, 200.0 + 220.0);
     }
@@ -269,12 +274,7 @@ mod tests {
             width: 180.0,
             height: 120.0,
         };
-        let edges = detect_resize_edges(
-            initial_origin,
-            initial_size,
-            initial_cursor,
-            ResizeAnchorMode::Quadrants,
-        );
+        let edges = detect_resize_edges(initial_origin, initial_size, initial_cursor);
         assert!(edges.left && edges.top);
 
         let started = std::time::Instant::now();

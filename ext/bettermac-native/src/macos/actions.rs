@@ -55,17 +55,19 @@ pub fn execute_launcher_binding(binding: LauncherBinding, already_front: Already
         match binding.action_type {
             LauncherActionType::App => {
                 if already_front == AlreadyFrontAction::Hide {
-                    let bundle_for_hide = if target.starts_with('/') && target.ends_with(".app") {
-                        accessibility::read_app_bundle_id(Path::new(&target))
-                    } else if !target.starts_with('/') && target.contains('.') {
-                        Some(target.clone())
-                    } else {
-                        None
-                    };
-                    if let Some(bid) = bundle_for_hide {
-                        if accessibility::hide_if_frontmost(&bid) {
-                            return;
+                    let mut candidates = vec![target.clone()];
+                    if target.starts_with('/') && target.ends_with(".app") {
+                        if let Some(bid) = accessibility::read_app_bundle_id(Path::new(&target)) {
+                            candidates.push(bid);
                         }
+                    } else if let Some(stem) = target.strip_suffix(".app") {
+                        candidates.push(stem.to_owned());
+                    }
+                    if candidates
+                        .iter()
+                        .any(|c| accessibility::hide_if_frontmost(c))
+                    {
+                        return;
                     }
                 }
                 if target.starts_with('/') || target.ends_with(".app") {

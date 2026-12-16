@@ -51,28 +51,10 @@ impl ModifierMask {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WindowTriggerMode {
-    /// Hold modifiers + left-drag to move, right/middle-drag to resize.
+    /// Hold modifiers + left-drag; the modifier combination selects move or resize.
     Drag,
     /// Hold modifiers and move pointer directly (no mouse click required).
     Hover,
-}
-
-/// How resize anchor edge/corner is chosen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ResizeAnchorMode {
-    /// Resize from whichever edge/corner is closest to where the gesture starts.
-    Quadrants,
-    /// Classic bottom-right corner resizing from anywhere in the window.
-    BottomRight,
-}
-
-/// Which mouse button triggers resize in Drag mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ResizeMouseButton {
-    Right,
-    Middle,
 }
 
 /// Configuration for the native window move & resize engine.
@@ -85,8 +67,6 @@ pub struct WindowConfig {
     pub trigger_mode: WindowTriggerMode,
     pub move_modifiers: ModifierMask,
     pub resize_modifiers: ModifierMask,
-    pub resize_mouse_button: ResizeMouseButton,
-    pub resize_mode: ResizeAnchorMode,
     pub focus_on_action: bool,
     pub ignore_fullscreen: bool,
     pub disable_enhanced_ui: bool,
@@ -102,9 +82,7 @@ impl Default for WindowConfig {
             resize_enabled: true,
             trigger_mode: WindowTriggerMode::Drag,
             move_modifiers: ModifierMask::new(true, true, false, false),
-            resize_modifiers: ModifierMask::new(true, true, false, false),
-            resize_mouse_button: ResizeMouseButton::Right,
-            resize_mode: ResizeAnchorMode::Quadrants,
+            resize_modifiers: ModifierMask::new(true, true, false, true),
             focus_on_action: true,
             ignore_fullscreen: true,
             disable_enhanced_ui: true,
@@ -144,6 +122,8 @@ pub enum MouseButtonAction {
 #[serde(rename_all = "camelCase")]
 pub struct MouseConfig {
     pub enabled: bool,
+    #[serde(default = "default_control_right_gestures")]
+    pub control_right_gestures: bool,
     pub reverse_vertical: bool,
     pub reverse_horizontal: bool,
     pub smooth_scroll: bool,
@@ -163,15 +143,20 @@ pub struct MouseConfig {
     pub excluded_apps: Vec<String>,
 }
 
+fn default_control_right_gestures() -> bool {
+    true
+}
+
 impl Default for MouseConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            control_right_gestures: default_control_right_gestures(),
             reverse_vertical: true,
             reverse_horizontal: false,
             smooth_scroll: true,
             smooth_preset: SmoothPreset::Balanced,
-            scroll_speed: 1.35,
+            scroll_speed: 2.0,
             scroll_duration_ms: 250.0,
             scroll_acceleration: 1.45,
             shift_horizontal_scroll: true,
@@ -466,11 +451,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn existing_mouse_preferences_enable_gestures_without_resetting_other_settings() {
+        let mut saved = serde_json::to_value(MouseConfig::default()).unwrap();
+        saved.as_object_mut().unwrap().remove("controlRightGestures");
+        saved["scrollSpeed"] = serde_json::json!(3.5);
+        let mouse: MouseConfig = serde_json::from_value(saved).unwrap();
+        assert!(mouse.control_right_gestures);
+        assert_eq!(mouse.scroll_speed, 3.5);
+    }
+
+    #[test]
     fn default_config_roundtrips_json() {
         let cfg = EngineConfig::default();
         let json = serde_json::to_string(&cfg).expect("serialize");
         let back: EngineConfig = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(cfg, back);
+    }
+
+    #[test]
+    fn legacy_resize_preferences_preserve_custom_window_bindings() {
+        let mut cfg = EngineConfig::default();
+        cfg.window.trigger_mode = WindowTriggerMode::Hover;
+        cfg.window.resize_modifiers.shift = true;
+        let mut json = serde_json::to_value(&cfg).unwrap();
+        assert!(json["window"].get("resizeMode").is_none());
+        for mode in ["quadrants", "bottomRight"] {
+            json["window"]["resizeMode"] = mode.into();
+            assert_eq!(serde_json::from_value::<EngineConfig>(json.clone()).unwrap(), cfg);
+        }
     }
 
     #[test]

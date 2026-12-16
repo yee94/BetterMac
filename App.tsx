@@ -180,6 +180,7 @@ function MainApp() {
 
   const showSettingsWindow = () => {
     setDockIconVisible(true);
+    win.show();
     win.focus();
   };
 

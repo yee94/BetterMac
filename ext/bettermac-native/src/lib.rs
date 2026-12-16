@@ -1,5 +1,5 @@
 //! Native macOS engine for BetterMac:
-//! - Window Control Engine (modifier + drag/hover move & 9-quadrant / bottom-right resize)
+//! - Window Control Engine (modifier + drag/hover move & edge-aware resize)
 //! - Mouse Enhancement Engine (independent discrete wheel direction, 120Hz physics smooth scroll,
 //!   IOKit pointer acceleration control, auxiliary button remapping & micro-switch debouncing)
 //! - Quick-Launcher Engine (Tap-Hold Leader-Key quick launcher with rollover protection,
@@ -13,6 +13,15 @@ mod smooth;
 
 #[cfg(target_os = "macos")]
 mod macos;
+
+#[cfg(target_os = "macos")]
+mod controls;
+
+#[cfg(target_os = "macos")]
+#[native_components(macos)]
+fn register_controls(components: &nsh_platform_macos::Components) {
+    controls::register(components);
+}
 
 use nsh_core::prelude::*;
 
@@ -182,13 +191,27 @@ impl BetterMacEngine {
         serde_json::to_string(&apps).unwrap_or_else(|_| "[]".to_owned())
     }
 
-    /// List installed macOS applications as JSON (`RunningAppInfo[]`) for quick-launcher binding pickers.
-    pub fn get_installed_apps_json() -> String {
+    /// Select a single application for a launcher binding. Cancellation returns JSON null.
+    pub async fn pick_application_json() -> Result<String, String> {
+        use nsh_core::file_dialog::{FileFilter, OpenDialog};
+        let dialog = OpenDialog::files()
+            .directory("/Applications")
+            .title("选择应用")
+            .button_label("选择")
+            .filter(FileFilter::new("应用程序", ["app"]));
+        let Some(paths) = pick_paths(dialog).await? else {
+            return Ok("null".into());
+        };
+        let Some(path) = paths.into_iter().next() else {
+            return Ok("null".into());
+        };
         #[cfg(target_os = "macos")]
-        let apps = macos::accessibility::get_installed_apps();
+        return blocking(move || {
+            let app = macos::accessibility::launcher_app_info(&path).ok_or("无效的应用程序")?;
+            serde_json::to_string(&app).map_err(|err| err.to_string())
+        }).await.map_err(|err| err.to_string())?;
         #[cfg(not(target_os = "macos"))]
-        let apps: Vec<RunningAppInfo> = Vec::new();
-        serde_json::to_string(&apps).unwrap_or_else(|_| "[]".to_owned())
+        Err(format!("不支持的应用路径 {}", path.display()))
     }
 
     /// Dynamically toggle the macOS Dock icon (`Regular` when settings window is open, `Accessory` when hidden).

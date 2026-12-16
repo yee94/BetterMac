@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { nativeComponent, platform, Text, View } from "nsh";
 import { Select } from "nsh/base";
 import { liquidGlassPill, springMotion, supportsLiquidGlass, usePalette } from "../theme/tokens";
 import { Icon } from "./Icon";
@@ -17,8 +17,29 @@ export interface GlassSelectProps<T extends string> {
   onChange: (value: T) => void;
 }
 
-/** Native macOS pop-up Select styled as a Liquid Glass capsule trigger & floating sheet. */
+const AppKitSelect = nativeComponent<
+  { selection: { labels: string[]; index: number }; inactive: boolean; title: string },
+  { selectOption: number }
+>("bettermac.select", { props: ["selection", "inactive", "title"], events: ["selectOption"] });
+
 export function GlassSelect<T extends string>(props: GlassSelectProps<T>) {
+  if (platform.os === "macos") {
+    return (
+      <AppKitSelect
+        style={{ width: props.width ?? 180, height: 32 }}
+        title={props.accessibilityLabel}
+        inactive={!!props.disabled}
+        selection={{
+          labels: props.options.map((option) => option.label),
+          index: props.options.findIndex((option) => option.value === props.value),
+        }}
+        onSelectOption={(index) => {
+          const option = props.options[index];
+          if (option && !props.disabled && option.value !== props.value) props.onChange(option.value);
+        }}
+      />
+    );
+  }
   const pal = () => usePalette();
   const currentLabel = () =>
     props.options.find((o) => o.value === props.value)?.label ?? props.value;

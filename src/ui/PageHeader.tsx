@@ -1,5 +1,5 @@
 import { Image, Text, View } from "nsh";
-import { Button } from "nsh/base";
+import { GlassButton } from "./GlassButton";
 import brandIconImg from "../../assets/artwork/brand-icon.png";
 import { liquidGlassPill, springMotion, usePalette } from "../theme/tokens";
 import { GlassSwitch } from "./GlassSwitch";
@@ -117,23 +117,11 @@ export function PageHeader(props: PageHeaderProps) {
       <If when={Boolean(props.toggle)}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <If when={runtimeState() === "needsAuth" && Boolean(props.toggle?.onRequestAuth)}>
-            <Button
+            <GlassButton compact
+              label="前往授权"
               onPress={() => props.toggle?.onRequestAuth?.()}
               accessibilityLabel="请求系统授权"
-              style={[
-                liquidGlassPill("glass", 999),
-                {
-                  paddingHorizontal: 11,
-                  paddingVertical: 6.5,
-                  ...springMotion(),
-                },
-              ]}
-              activeStyle={{ opacity: 0.82, transform: [{ scale: 0.96 }] }}
-            >
-              <Text style={{ fontSize: 11.5, fontWeight: "600", color: pal().textPrimary }}>
-                前往授权
-              </Text>
-            </Button>
+            />
           </If>
 
           <View

@@ -98,9 +98,9 @@ impl SmoothScrollState {
     /// Resolve effective `(speed, duration_ms, acceleration)` from preset or custom sliders.
     pub fn effective_params(cfg: &MouseConfig) -> (f64, f64, f64) {
         match cfg.smooth_preset {
-            SmoothPreset::Crisp => (1.15, 160.0, 1.25),
-            SmoothPreset::Balanced => (1.35, 250.0, 1.45),
-            SmoothPreset::Silky => (1.55, 360.0, 1.75),
+            SmoothPreset::Crisp => (1.75, 160.0, 1.25),
+            SmoothPreset::Balanced => (2.0, 250.0, 1.45),
+            SmoothPreset::Silky => (2.3, 360.0, 1.75),
             SmoothPreset::Custom => (
                 cfg.scroll_speed.clamp(0.4, 4.0),
                 cfg.scroll_duration_ms.clamp(100.0, 550.0),

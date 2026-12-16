@@ -6,8 +6,6 @@ import {
   modifiersEqual,
   openAccessibilitySettings,
   requestAccessibilityPermission,
-  type ResizeAnchorMode,
-  type ResizeMouseButton,
   status,
   updateWindowConfig,
   type WindowTriggerMode,
@@ -26,16 +24,6 @@ import { SettingRow } from "../ui/SettingRow";
 const TRIGGER_OPTIONS = [
   { value: "drag" as WindowTriggerMode, label: "按键 + 鼠标拖动" },
   { value: "hover" as WindowTriggerMode, label: "按键直接滑动（免点击）" },
-];
-
-const RESIZE_ANCHOR_OPTIONS = [
-  { value: "quadrants" as ResizeAnchorMode, label: "智能象限（最近边/角）" },
-  { value: "bottomRight" as ResizeAnchorMode, label: "固定右下角" },
-];
-
-const RESIZE_BUTTON_OPTIONS = [
-  { value: "right" as ResizeMouseButton, label: "鼠标右键" },
-  { value: "middle" as ResizeMouseButton, label: "鼠标中键" },
 ];
 
 export function WindowControlPage() {
@@ -146,18 +134,15 @@ export function WindowControlPage() {
         </View>
       </GlassCard>
 
-      {/* Quadrant resizing card with 3x3 visual diagram */}
-      <GlassCard title="智能象限缩放" subtitle="自动判断点击所在象限，从最近的边或角落平滑拉伸窗口。">
+      <GlassCard title="调整窗口大小" subtitle="靠近边缘时拉伸对应的边或角，在中间区域从右下角缩放。移入下方预览框试试。">
         <View style={{ gap: 16 }}>
           <FeatureIllustration
-            name="window-quadrants"
+            name="window-resize"
             height={112}
             state={{
               triggerMode: w().triggerMode,
               resizeEnabled: w().resizeEnabled,
               resizeModifiers: w().resizeModifiers,
-              resizeMouseButton: w().resizeMouseButton,
-              resizeMode: w().resizeMode,
               ready: isEngineReady(),
             }}
           />
@@ -166,8 +151,11 @@ export function WindowControlPage() {
             title="缩放窗口"
             description={
               w().triggerMode === "drag"
-                ? "按住修饰键并用选定鼠标键拖动以拉伸窗口尺寸。"
-                : "按住独立的缩放修饰键直接滑动鼠标调整尺寸。"
+                ? "按住缩放修饰键并用左键拖动以拉伸窗口尺寸，与移动共用同一个鼠标键。"
+                : w().moveEnabled && !w().moveModifiers.shift &&
+                    modifiersEqual({ ...w().moveModifiers, shift: true }, w().resizeModifiers)
+                  ? "移动时按住 Shift 调整大小，松开 Shift 继续移动。"
+                  : "按住缩放修饰键，直接移动鼠标调整大小。"
             }
             disabled={moduleDisabled()}
             right={
@@ -183,40 +171,14 @@ export function WindowControlPage() {
           <ModifierPicker
             label="缩放窗口修饰键"
             hint={
-              w().triggerMode === "hover" && modifiersEqual(w().moveModifiers, w().resizeModifiers)
-                ? "免点击模式下，请为缩放设置不同于移动的修饰键组合。"
+              modifiersEqual(w().moveModifiers, w().resizeModifiers)
+                ? "移动与缩放使用同一个鼠标键，请为缩放设置不同于移动的修饰键组合。"
                 : undefined
             }
             value={w().resizeModifiers}
             disabled={moduleDisabled() || !w().resizeEnabled}
             onChange={(next) => updateWindowConfig({ resizeModifiers: next })}
           />
-
-          <If when={w().triggerMode === "drag"}>
-            <View style={{ gap: 8 }}>
-              <Text style={{ fontSize: 13, fontWeight: "500", color: pal().textPrimary }}>
-                缩放触发鼠标键
-              </Text>
-              <GlassSegment
-                value={w().resizeMouseButton}
-                options={RESIZE_BUTTON_OPTIONS}
-                disabled={moduleDisabled() || !w().resizeEnabled}
-                onChange={(btn) => updateWindowConfig({ resizeMouseButton: btn })}
-              />
-            </View>
-          </If>
-
-          <View style={{ gap: 8 }}>
-            <Text style={{ fontSize: 13, fontWeight: "500", color: pal().textPrimary }}>
-              缩放定位方式
-            </Text>
-            <GlassSegment
-              value={w().resizeMode}
-              options={RESIZE_ANCHOR_OPTIONS}
-              disabled={moduleDisabled() || !w().resizeEnabled}
-              onChange={(mode) => updateWindowConfig({ resizeMode: mode })}
-            />
-          </View>
         </View>
       </GlassCard>
 

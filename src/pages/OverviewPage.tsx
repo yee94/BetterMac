@@ -1,5 +1,4 @@
 import { Text, View } from "nsh";
-import { Button } from "nsh/base";
 import {
   activeSection,
   config,
@@ -19,7 +18,6 @@ import {
   updateWindowConfig,
 } from "../state/store";
 import {
-  liquidGlassPill,
   liquidGlassSurface,
   springMotion,
   usePalette,
@@ -32,7 +30,6 @@ import {
 import { GlassButton } from "../ui/GlassButton";
 import { GlassCard, GlassDivider } from "../ui/GlassCard";
 import { GlassSwitch } from "../ui/GlassSwitch";
-import { Icon } from "../ui/Icon";
 import { BrandLogo, type ModuleRuntimeState } from "../ui/PageHeader";
 
 export function OverviewPage() {
@@ -52,9 +49,9 @@ export function OverviewPage() {
       return { bg: p.successSoft, dot: p.success, fg: p.success, text: "引擎运行中" };
     }
     return {
-      bg: p.controlBg,
+      bg: p.warningSoft,
       dot: p.warning,
-      fg: p.textSecondary,
+      fg: p.warning,
       text: st().accessibilityTrusted ? "事件钩子未就绪" : "待授权",
     };
   };
@@ -65,8 +62,8 @@ export function OverviewPage() {
     if (w.triggerMode === "hover") {
       return `${moveKey} 悬停移窗与缩放`;
     }
-    const btn = w.resizeMouseButton === "right" ? "右键" : "中键";
-    return `${moveKey} 左键拖移 · ${btn}缩放`;
+    const resizeKey = formatModifiers(w.resizeModifiers).replaceAll(" + ", "");
+    return `${moveKey} 左键拖移 · ${resizeKey} 左键缩放`;
   };
 
   const mouseSummary = () => {
@@ -281,14 +278,13 @@ export function OverviewPage() {
           illustrationState={{
             triggerMode: cfg().window.triggerMode,
             moveModifiers: cfg().window.moveModifiers,
-            resizeMode: cfg().window.resizeMode,
             ready: windowRuntime() === "active",
           }}
           enabled={cfg().window.enabled}
           disabled={!cfg().masterEnabled}
           runtimeState={windowRuntime()}
           switchLabel="启用窗口操控"
-          actionLabel="配置修饰键与象限"
+          actionLabel="配置移动与缩放"
           onToggle={(v) => updateWindowConfig({ enabled: v })}
           onOpen={() => activeSection.set("window")}
         />
@@ -409,7 +405,7 @@ function PermissionRow(props: {
               style={{
                 fontSize: 10.5,
                 fontWeight: "600",
-                color: props.granted ? pal().success : pal().textSecondary,
+                color: props.granted ? pal().success : pal().warning,
               }}
             >
               {props.statusText}
@@ -452,7 +448,7 @@ function CapabilityTile(props: {
       return { dot: p.success, fg: p.success, bg: p.successSoft, text: "已生效" };
     }
     if (props.runtimeState === "needsAuth") {
-      return { dot: p.warning, fg: p.textSecondary, bg: p.controlBg, text: "待授权" };
+      return { dot: p.warning, fg: p.warning, bg: p.warningSoft, text: "待授权" };
     }
     return { dot: p.textMuted, fg: p.textMuted, bg: p.controlBg, text: "已暂停" };
   };
@@ -536,28 +532,11 @@ function CapabilityTile(props: {
           {props.summary}
         </Text>
 
-        <Button
+        <GlassButton compact
+          label={props.actionLabel} style={{ alignSelf: "stretch" }}
           onPress={props.onOpen}
           accessibilityLabel={props.actionLabel}
-          style={[
-            liquidGlassPill("glass", 999),
-            {
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              paddingVertical: 8,
-              paddingHorizontal: 13,
-              ...springMotion(),
-            },
-          ]}
-          hoverStyle={{ backgroundColor: pal().controlHoverBg }}
-          activeStyle={{ opacity: 0.84, transform: [{ scale: 0.97 }] }}
-        >
-          <Text style={{ fontSize: 12, fontWeight: "600", color: pal().textPrimary }}>
-            {props.actionLabel}
-          </Text>
-          <Icon name="chevronRight" size={13} color={pal().textSecondary} />
-        </Button>
+        />
       </View>
     </View>
   );
@@ -573,7 +552,7 @@ function MetricCell(props: { label: string; value: string; tone: "success" | "wa
   const valueColor = () => {
     const p = pal();
     if (props.tone === "success") return p.success;
-    if (props.tone === "warning") return p.textSecondary;
+    if (props.tone === "warning") return p.warning;
     return p.textPrimary;
   };
   return (

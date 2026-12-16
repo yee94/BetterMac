@@ -1,6 +1,5 @@
-import { Text, View } from "nsh";
+import { nativeComponent, platform, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { springMotion, supportsLiquidGlass, usePalette } from "../theme/tokens";
 
 export interface SegmentOption<T extends string> {
   value: T;
@@ -14,67 +13,37 @@ export interface GlassSegmentProps<T extends string> {
   onChange: (value: T) => void;
 }
 
-/**
- * Recessed frosted glass capsule track with a floating native Liquid Glass
- * active thumb lens.
- */
-export function GlassSegment<T extends string>(props: GlassSegmentProps<T>) {
-  const pal = () => usePalette();
+const AppKitSegment = nativeComponent<
+  { selection: { labels: string[]; index: number }; inactive: boolean },
+  { selectOption: number }
+>("bettermac.segment", { props: ["selection", "inactive"], events: ["selectOption"] });
 
-  return (
-    <View
-      style={{
-        flexDirection: "row",
-        padding: 3.5,
-        borderRadius: 14,
-        borderCurve: "continuous",
-        backgroundColor: pal().segmentWellBg,
-        borderWidth: 0.5,
-        borderColor: pal().cardInnerDivider,
-        gap: 3,
-        opacity: props.disabled ? 0.42 : 1,
-      }}
-    >
-      <Each of={props.options}>
-        {(opt) => {
-          const active = () => opt().value === props.value;
-          return (
-            <Button
-              disabled={props.disabled}
-              onPress={() => props.onChange(opt().value)}
-              accessibilityLabel={opt().label}
-              style={{
-                flex: 1,
-                paddingHorizontal: 10,
-                paddingVertical: 6.5,
-                borderRadius: 10.5,
-                borderCurve: "continuous",
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: active() ? pal().segmentActiveBg : "transparent",
-                backgroundImage: active() ? pal().segmentActiveSheen : undefined,
-                glassEffect: active() && supportsLiquidGlass() ? "clear" : "none",
-                glassTintColor: active() ? pal().segmentActiveBg : undefined,
-                borderWidth: active() ? 0.5 : 0,
-                borderColor: active() ? pal().segmentActiveBorder : "transparent",
-                borderTopColor: active() ? pal().cardTopSheen : "transparent",
-                boxShadow: active() ? pal().shadowPill : "none",
-                ...springMotion("background-color, transform, opacity"),
-              }}
-              activeStyle={{ opacity: 0.85, transform: [{ scale: 0.975 }] }}
-            >
-              <Text
-                style={{
-                  fontSize: 12.5,
-                  fontWeight: active() ? "600" : "500",
-                  color: active() ? pal().textPrimary : pal().textSecondary,
-                }}
-              >
-                {opt().label}
-              </Text>
-            </Button>
-          );
+export function GlassSegment<T extends string>(props: GlassSegmentProps<T>) {
+  if (platform.os === "macos") {
+    return (
+      <AppKitSegment
+        style={{ alignSelf: "stretch", height: 36, flexShrink: 0 }}
+        selection={{
+          labels: props.options.map((option) => option.label),
+          index: props.options.findIndex((option) => option.value === props.value),
         }}
+        inactive={!!props.disabled}
+        onSelectOption={(index) => {
+          const option = props.options[index];
+          if (option && !props.disabled && option.value !== props.value) props.onChange(option.value);
+        }}
+      />
+    );
+  }
+  return (
+    <View style={{ flexDirection: "row" }}>
+      <Each of={props.options}>
+        {(opt) => (
+          <Button disabled={props.disabled} accessibilityLabel={opt().label}
+            onPress={() => props.onChange(opt().value)} style={{ flex: 1 }}>
+            <Text style={{ fontWeight: opt().value === props.value ? "600" : "400" }}>{opt().label}</Text>
+          </Button>
+        )}
       </Each>
     </View>
   );

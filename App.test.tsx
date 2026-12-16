@@ -53,13 +53,26 @@ function mockModules(authorized = true) {
       "BetterMacEngine.getSystemDragGesture": false,
       "BetterMacEngine.setSystemDragGesture": true,
       "BetterMacEngine.getRunningAppsJson": MOCK_APPS,
-      "BetterMacEngine.getInstalledAppsJson": MOCK_APPS,
+      "BetterMacEngine.pickApplicationJson": JSON.stringify({ name: "Figma", bundleId: "com.figma.Desktop" }),
       "BetterMacEngine.getTargetIconsJson": "{}",
       "BetterMacEngine.setDockIconVisible": true,
       "BetterMacEngine.shutdown": null,
     },
   };
 }
+
+test("previews resizing from the middle of the window on macOS", async () => {
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    modules: mockModules(true),
+    width: 1060,
+    height: 1000,
+  });
+  await app.press("窗口操控");
+  await app.waitFor("调整窗口大小");
+  await app.hover("缩放方向预览");
+  await app.waitFor("↘ 右下角");
+});
 
 test("navigates across all sections including multi-level quick launcher groups", async () => {
   const app = await open("./App.tsx", {
@@ -73,12 +86,12 @@ test("navigates across all sections including multi-level quick launcher groups"
   await app.waitFor("鼠标增强");
   await app.waitFor("快捷启动");
 
-  await app.press("配置修饰键与象限");
+  await app.press("配置移动与缩放");
   await app.waitFor("触发方式与任意位置拖移");
-  await app.waitFor("智能象限缩放");
+  await app.waitFor("调整窗口大小");
   await app.press("按键直接滑动（免点击）");
-  await app.waitFor("智能象限（最近边/角）");
-  await app.press("固定右下角");
+  await app.waitFor("移动时按住 Shift 调整大小，松开 Shift 继续移动。");
+  expect(app.shows("缩放定位方式")).toBe(false);
 
   await app.press("鼠标增强");
   await app.waitFor("滚轮方向与平滑滚动");
@@ -97,15 +110,50 @@ test("navigates across all sections including multi-level quick launcher groups"
   await app.waitFor("下载目录");
   await app.press("新增快捷键");
   await app.waitFor("添加新的快捷直达或分组");
-  await app.press("浏览应用");
-  await app.waitFor("Figma");
-  await app.press("Figma");
+  await app.press("选择应用…");
   await app.press("保存映射");
   await app.waitFor("Figma");
+  await app.waitFor("com.figma.Desktop");
 
   await app.press("通用");
   await app.waitFor("通用与系统");
   await app.waitFor("登录 macOS 时自动启动");
+});
+
+test("records a trigger only while armed and checks conflicts within its group", async () => {
+  // NSH 0.9's headless driver dispatches raw View key events in its Linux desktop mode.
+  const app = await open("./App.tsx", { platform: "linux", modules: mockModules(), width: 1060, height: 760 });
+  await app.press("快捷启动");
+  await app.press("编辑 微信");
+  await app.press("录入触发键");
+  await app.keyboard.press("c");
+  await app.waitFor("C 已用于「Chrome」，请换一个键");
+  await app.press("录入触发键");
+  await app.keyboard.press("escape");
+  await app.keyboard.press("z");
+  expect(app.shows("C 已用于「Chrome」，请换一个键")).toBe(true);
+  await app.press("录入触发键");
+  await app.keyboard.press("0");
+  await app.press("更新映射");
+  await app.waitFor("新增快捷键");
+  await app.press("展开分组 访达与目录");
+  await app.press("编辑 下载目录");
+  await app.press("录入子按键");
+  await app.keyboard.press("c");
+  await app.waitFor("更新 F → C");
+});
+
+test("cancelling the application picker preserves the edited shortcut", async () => {
+  const modules = mockModules();
+  modules["bettermac-native"]["BetterMacEngine.pickApplicationJson"] = "null";
+  const app = await open("./App.tsx", { modules, width: 1060, height: 760 });
+  await app.press("快捷启动");
+  await app.press("编辑 微信");
+  await app.press("选择应用…");
+  await app.press("更新映射");
+  await app.waitFor("新增快捷键");
+  await app.waitFor("微信");
+  await app.waitFor("com.tencent.xinWeChat");
 });
 
 test("never displays active status before Accessibility permission is granted", async () => {
@@ -120,7 +168,7 @@ test("never displays active status before Accessibility permission is granted", 
   expect(app.shows("运行中 · 3/3")).toBe(false);
 
   await app.press("窗口操控");
-  await app.waitFor("智能象限缩放");
+  await app.waitFor("调整窗口大小");
   expect(app.shows("已生效")).toBe(false);
 
   await app.press("快捷启动");
