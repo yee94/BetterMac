@@ -57,6 +57,62 @@ pub enum WindowTriggerMode {
     Hover,
 }
 
+/// Direction for relative window movement shortcuts (Moom's Move action).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MoveDirection {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// Direction for cycling a window across displays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DisplayDirection {
+    Next,
+    Previous,
+}
+
+/// Action performed when a global window shortcut triggers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum WindowShortcutAction {
+    /// Move and resize the focused window to a rectangle on a `columns × rows` screen grid.
+    #[serde(rename_all = "camelCase")]
+    Grid {
+        columns: u8,
+        rows: u8,
+        x: u8,
+        y: u8,
+        width: u8,
+        height: u8,
+    },
+    /// Center the focused window on its current display without resizing.
+    Center,
+    /// Move the focused window by `step` points in one direction.
+    #[serde(rename_all = "camelCase")]
+    Move { direction: MoveDirection, step: u16 },
+    /// Move the focused window to the next or previous display, scaling proportionally.
+    #[serde(rename_all = "camelCase")]
+    MoveDisplay { direction: DisplayDirection },
+    /// Restore the focused window to its frame before window shortcuts moved it.
+    Revert,
+}
+
+/// A user-defined global keyboard shortcut for arranging the active window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowShortcut {
+    pub id: String,
+    pub label: String,
+    pub enabled: bool,
+    pub modifiers: ModifierMask,
+    pub key: String,
+    pub action: WindowShortcutAction,
+}
+
 /// Configuration for the native window move & resize engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,6 +120,10 @@ pub struct WindowConfig {
     pub enabled: bool,
     #[serde(default = "snap_default")]
     pub snap_enabled: bool,
+    #[serde(default = "window_shortcuts_enabled_default")]
+    pub shortcuts_enabled: bool,
+    #[serde(default = "default_window_shortcuts")]
+    pub shortcuts: Vec<WindowShortcut>,
     pub move_enabled: bool,
     pub resize_enabled: bool,
     pub trigger_mode: WindowTriggerMode,
@@ -80,11 +140,106 @@ fn snap_default() -> bool {
     true
 }
 
+fn window_shortcuts_enabled_default() -> bool {
+    true
+}
+
+pub fn default_window_shortcuts() -> Vec<WindowShortcut> {
+    let ctrl_opt_cmd = ModifierMask::new(true, true, true, false);
+    vec![
+        WindowShortcut {
+            id: "win-left".to_owned(),
+            label: "左半屏".to_owned(),
+            enabled: true,
+            modifiers: ctrl_opt_cmd.clone(),
+            key: "Left".to_owned(),
+            action: WindowShortcutAction::Grid {
+                columns: 6,
+                rows: 4,
+                x: 0,
+                y: 0,
+                width: 3,
+                height: 4,
+            },
+        },
+        WindowShortcut {
+            id: "win-right".to_owned(),
+            label: "右半屏".to_owned(),
+            enabled: true,
+            modifiers: ctrl_opt_cmd.clone(),
+            key: "Right".to_owned(),
+            action: WindowShortcutAction::Grid {
+                columns: 6,
+                rows: 4,
+                x: 3,
+                y: 0,
+                width: 3,
+                height: 4,
+            },
+        },
+        WindowShortcut {
+            id: "win-top".to_owned(),
+            label: "上半屏".to_owned(),
+            enabled: true,
+            modifiers: ctrl_opt_cmd.clone(),
+            key: "Up".to_owned(),
+            action: WindowShortcutAction::Grid {
+                columns: 6,
+                rows: 4,
+                x: 0,
+                y: 0,
+                width: 6,
+                height: 2,
+            },
+        },
+        WindowShortcut {
+            id: "win-bottom".to_owned(),
+            label: "下半屏".to_owned(),
+            enabled: true,
+            modifiers: ctrl_opt_cmd.clone(),
+            key: "Down".to_owned(),
+            action: WindowShortcutAction::Grid {
+                columns: 6,
+                rows: 4,
+                x: 0,
+                y: 2,
+                width: 6,
+                height: 2,
+            },
+        },
+        WindowShortcut {
+            id: "win-full".to_owned(),
+            label: "铺满屏幕".to_owned(),
+            enabled: true,
+            modifiers: ctrl_opt_cmd.clone(),
+            key: "F".to_owned(),
+            action: WindowShortcutAction::Grid {
+                columns: 6,
+                rows: 4,
+                x: 0,
+                y: 0,
+                width: 6,
+                height: 4,
+            },
+        },
+        WindowShortcut {
+            id: "win-center".to_owned(),
+            label: "居中".to_owned(),
+            enabled: true,
+            modifiers: ctrl_opt_cmd,
+            key: "C".to_owned(),
+            action: WindowShortcutAction::Center,
+        },
+    ]
+}
+
 impl Default for WindowConfig {
     fn default() -> Self {
         Self {
             enabled: true,
             snap_enabled: snap_default(),
+            shortcuts_enabled: window_shortcuts_enabled_default(),
+            shortcuts: default_window_shortcuts(),
             move_enabled: true,
             resize_enabled: true,
             trigger_mode: WindowTriggerMode::Drag,
@@ -519,6 +674,19 @@ mod tests {
         assert!(parsed.children.is_empty());
         let re = serde_json::to_string(&parsed).expect("serialize");
         assert!(!re.contains("children"), "empty children should be skipped");
+    }
+
+    #[test]
+    fn legacy_window_preferences_enable_default_shortcuts_without_resetting_other_fields() {
+        let mut saved = serde_json::to_value(WindowConfig::default()).unwrap();
+        let obj = saved.as_object_mut().unwrap();
+        obj.remove("shortcutsEnabled");
+        obj.remove("shortcuts");
+        obj.insert("snapEnabled".to_owned(), serde_json::json!(false));
+        let window: WindowConfig = serde_json::from_value(saved).unwrap();
+        assert!(window.shortcuts_enabled);
+        assert_eq!(window.shortcuts.len(), default_window_shortcuts().len());
+        assert!(!window.snap_enabled);
     }
 
     #[test]

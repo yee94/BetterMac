@@ -10,6 +10,7 @@ mod debounce;
 mod geometry;
 mod launcher;
 mod smooth;
+mod window_shortcuts;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -93,6 +94,18 @@ impl BetterMacEngine {
         {
             let _ = binding;
             false
+        }
+    }
+
+    /// Temporarily pause global window shortcut interception while the UI records a keystroke.
+    pub fn set_shortcut_recording(recording: bool) {
+        #[cfg(target_os = "macos")]
+        {
+            macos::engine::BetterMacRuntime::shared().set_shortcut_recording(recording);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = recording;
         }
     }
 
@@ -320,6 +333,11 @@ mod tests {
     fn exported_json_contracts_match_shared_schema() {
         let cfg_json = BetterMacEngine::default_config_json();
         let cfg_val: serde_json::Value = serde_json::from_str(&cfg_json).expect("valid config json");
+        assert_eq!(cfg_val["window"]["shortcutsEnabled"], true);
+        let win_shortcuts = cfg_val["window"]["shortcuts"]
+            .as_array()
+            .expect("window shortcuts array");
+        assert!(win_shortcuts.iter().any(|s| s["id"] == "win-left" && s["key"] == "Left"));
         let bindings = cfg_val["launcher"]["bindings"]
             .as_array()
             .expect("bindings array");

@@ -12,6 +12,7 @@ import {
   resetAllConfig,
   status,
 } from "../state/store";
+import { checkForUpdatesManually, currentVersion } from "../state/updater";
 import { supportsLiquidGlass, usePalette } from "../theme/tokens";
 import { FeatureIllustration } from "../ui/FeatureIllustration";
 import { GlassButton } from "../ui/GlassButton";
@@ -102,6 +103,13 @@ export function GeneralPage(props: GeneralPageProps) {
             icon="sparkles"
             title="原生液态玻璃渲染"
             badge={supportsLiquidGlass() ? `Liquid Glass · macOS ${platform.version}` : "Blur"}
+          />
+          <GlassDivider />
+          <SettingRow
+            icon="rotateCcw"
+            title="检查更新"
+            description={currentVersion() ? `当前版本 ${currentVersion()}，更新来自 GitHub Releases。` : "更新来自 GitHub Releases。"}
+            right={<GlassButton label="检查更新" compact onPress={checkForUpdatesManually} />}
           />
         </View>
       </GlassCard>

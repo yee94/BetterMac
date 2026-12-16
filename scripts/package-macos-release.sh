@@ -72,3 +72,20 @@ fi
 ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_PATH"
 (cd "$OUT_DIR" && shasum -a 256 "$ZIP_NAME" > "$ZIP_NAME.sha256")
 ls -lh "$ZIP_PATH" "$ZIP_PATH.sha256"
+
+# In-app updater feed: nsh/updater reads latest.json from the latest GitHub Release.
+# The archive must be rebuilt from the stapled .app and named <name>-<version>-<os>-<arch>.tar.gz.
+UPDATE_ARCHIVE="BetterMac-${VERSION}-macos-aarch64.tar.gz"
+rm -f "$OUT_DIR/$UPDATE_ARCHIVE" "$OUT_DIR/latest.json" "$OUT_DIR/latest.json.sig"
+tar -czf "$OUT_DIR/$UPDATE_ARCHIVE" -C "$(dirname "$APP_PATH")" "$(basename "$APP_PATH")"
+
+UPDATE_REPO="${GITHUB_REPOSITORY:-yee94/BetterMac}"
+UPDATE_NOTES_ARGS=()
+if [[ -n "${UPDATE_NOTES_FILE:-}" && -f "$UPDATE_NOTES_FILE" ]]; then
+  UPDATE_NOTES_ARGS=(--notes "$UPDATE_NOTES_FILE")
+fi
+node scripts/nsh.mjs update-manifest "$OUT_DIR/$UPDATE_ARCHIVE" \
+  ${UPDATE_NOTES_ARGS[@]+"${UPDATE_NOTES_ARGS[@]}"} \
+  --base-url "https://github.com/${UPDATE_REPO}/releases/download/v${VERSION}" \
+  -o "$OUT_DIR"
+ls -lh "$OUT_DIR/$UPDATE_ARCHIVE" "$OUT_DIR/latest.json"

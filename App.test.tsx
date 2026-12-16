@@ -46,6 +46,7 @@ function mockModules(authorized = true) {
       "BetterMacEngine.getHudStateJson": MOCK_HUD,
       "BetterMacEngine.getHudVersion": 1,
       "BetterMacEngine.triggerLauncherBindingJson": true,
+      "BetterMacEngine.setShortcutRecording": null,
       "BetterMacEngine.requestAccessibility": authorized,
       "BetterMacEngine.openAccessibilitySettings": null,
       "BetterMacEngine.requestInputMonitoring": authorized,
@@ -188,4 +189,42 @@ test("never displays active status before Accessibility permission is granted", 
   await app.press("快捷启动");
   await app.waitFor("访达与目录");
   expect(app.shows("已生效")).toBe(false);
+});
+
+test("manages custom window layout shortcuts with compact list and inline grid editor", async () => {
+  const app = await open("./App.tsx", {
+    platform: "linux",
+    modules: mockModules(true),
+    width: 1060,
+    height: 1600,
+  });
+
+  await app.press("窗口操控");
+  await app.waitFor("窗口快捷键");
+  await app.waitFor("左半屏");
+  await app.waitFor("⌃⌥⌘←");
+  expect(app.shows("点选或拖选网格区域")).toBe(false);
+
+  await app.press("新增快捷键");
+  await app.waitFor("添加窗口快捷键");
+  await app.waitFor("点选或拖选网格区域");
+
+  // Recording an already used shortcut shows a conflict warning
+  await app.press("录入窗口快捷键");
+  await app.keyboard.press("ctrl+alt+meta+f");
+  await app.waitFor("⌃⌥⌘F 已用于「铺满屏幕」，请换一个组合键");
+
+  // Recording a free shortcut clears conflict and lets us pick a preset and save
+  await app.press("录入窗口快捷键");
+  await app.keyboard.press("ctrl+alt+meta+/");
+  await app.press("预设 左 2/3");
+  await app.press("保存快捷键");
+
+  await app.waitFor("左 2/3");
+  await app.waitFor("⌃⌥⌘/");
+  expect(app.shows("点选或拖选网格区域")).toBe(false);
+
+  // Edit and delete flow
+  await app.press("删除 左 2/3");
+  expect(app.shows("⌃⌥⌘/")).toBe(false);
 });

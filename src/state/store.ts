@@ -10,9 +10,38 @@ export interface ModifierMask {
 
 export type WindowTriggerMode = "drag" | "hover";
 
+export type MoveDirection = "left" | "right" | "up" | "down";
+export type DisplayDirection = "next" | "previous";
+
+export type WindowShortcutAction =
+  | {
+      type: "grid";
+      columns: number;
+      rows: number;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    }
+  | { type: "center" }
+  | { type: "move"; direction: MoveDirection; step: number }
+  | { type: "moveDisplay"; direction: DisplayDirection }
+  | { type: "revert" };
+
+export interface WindowShortcut {
+  id: string;
+  label: string;
+  enabled: boolean;
+  modifiers: ModifierMask;
+  key: string;
+  action: WindowShortcutAction;
+}
+
 export interface WindowConfig {
   enabled: boolean;
   snapEnabled: boolean;
+  shortcutsEnabled: boolean;
+  shortcuts: WindowShortcut[];
   moveEnabled: boolean;
   resizeEnabled: boolean;
   triggerMode: WindowTriggerMode;
@@ -237,11 +266,80 @@ function cloneBindings(list: LauncherBinding[]): LauncherBinding[] {
   });
 }
 
+export const DEFAULT_WINDOW_SHORTCUTS: WindowShortcut[] = [
+  {
+    id: "win-left",
+    label: "左半屏",
+    enabled: true,
+    modifiers: { ctrl: true, opt: true, cmd: true, shift: false },
+    key: "Left",
+    action: { type: "grid", columns: 6, rows: 4, x: 0, y: 0, width: 3, height: 4 },
+  },
+  {
+    id: "win-right",
+    label: "右半屏",
+    enabled: true,
+    modifiers: { ctrl: true, opt: true, cmd: true, shift: false },
+    key: "Right",
+    action: { type: "grid", columns: 6, rows: 4, x: 3, y: 0, width: 3, height: 4 },
+  },
+  {
+    id: "win-top",
+    label: "上半屏",
+    enabled: true,
+    modifiers: { ctrl: true, opt: true, cmd: true, shift: false },
+    key: "Up",
+    action: { type: "grid", columns: 6, rows: 4, x: 0, y: 0, width: 6, height: 2 },
+  },
+  {
+    id: "win-bottom",
+    label: "下半屏",
+    enabled: true,
+    modifiers: { ctrl: true, opt: true, cmd: true, shift: false },
+    key: "Down",
+    action: { type: "grid", columns: 6, rows: 4, x: 0, y: 2, width: 6, height: 2 },
+  },
+  {
+    id: "win-full",
+    label: "铺满屏幕",
+    enabled: true,
+    modifiers: { ctrl: true, opt: true, cmd: true, shift: false },
+    key: "F",
+    action: { type: "grid", columns: 6, rows: 4, x: 0, y: 0, width: 6, height: 4 },
+  },
+  {
+    id: "win-center",
+    label: "居中",
+    enabled: true,
+    modifiers: { ctrl: true, opt: true, cmd: true, shift: false },
+    key: "C",
+    action: { type: "center" },
+  },
+];
+
+function cloneWindowShortcuts(list: WindowShortcut[]): WindowShortcut[] {
+  return list.map((s) => ({
+    id: s.id,
+    label: s.label,
+    enabled: s.enabled ?? true,
+    modifiers: {
+      ctrl: Boolean(s.modifiers?.ctrl),
+      opt: Boolean(s.modifiers?.opt),
+      shift: Boolean(s.modifiers?.shift),
+      cmd: Boolean(s.modifiers?.cmd),
+    },
+    key: s.key,
+    action: { ...s.action },
+  }));
+}
+
 export const DEFAULT_CONFIG: EngineConfig = {
   masterEnabled: true,
   window: {
     enabled: true,
     snapEnabled: true,
+    shortcutsEnabled: true,
+    shortcuts: cloneWindowShortcuts(DEFAULT_WINDOW_SHORTCUTS),
     moveEnabled: true,
     resizeEnabled: true,
     triggerMode: "drag",
@@ -447,6 +545,10 @@ function mergeConfig(raw: Partial<EngineConfig> | null): EngineConfig {
     window: {
       ...DEFAULT_CONFIG.window,
       ...windowPrefs,
+      shortcutsEnabled: raw.window?.shortcutsEnabled ?? DEFAULT_CONFIG.window.shortcutsEnabled,
+      shortcuts: Array.isArray(raw.window?.shortcuts)
+        ? cloneWindowShortcuts(raw.window.shortcuts)
+        : cloneWindowShortcuts(DEFAULT_WINDOW_SHORTCUTS),
       moveModifiers: {
         ...DEFAULT_CONFIG.window.moveModifiers,
         ...(raw.window?.moveModifiers ?? {}),
@@ -595,6 +697,52 @@ export function updateWindowConfig(patch: Partial<WindowConfig>): void {
     }
     return { ...prev, window: nextWindow };
   });
+}
+
+export function upsertWindowShortcut(shortcut: WindowShortcut): void {
+  commitConfig((prev) => {
+    const list = prev.window.shortcuts;
+    const idx = list.findIndex((s) => s.id === shortcut.id);
+    const nextList =
+      idx >= 0 ? list.map((s, i) => (i === idx ? shortcut : s)) : [...list, shortcut];
+    return {
+      ...prev,
+      window: {
+        ...prev.window,
+        shortcuts: nextList,
+      },
+    };
+  });
+}
+
+export function toggleWindowShortcut(id: string, enabled: boolean): void {
+  commitConfig((prev) => ({
+    ...prev,
+    window: {
+      ...prev.window,
+      shortcuts: prev.window.shortcuts.map((s) => (s.id === id ? { ...s, enabled } : s)),
+    },
+  }));
+}
+
+export function removeWindowShortcut(id: string): void {
+  commitConfig((prev) => ({
+    ...prev,
+    window: {
+      ...prev.window,
+      shortcuts: prev.window.shortcuts.filter((s) => s.id !== id),
+    },
+  }));
+}
+
+export function setShortcutRecording(recording: boolean): void {
+  try {
+    if (typeof BetterMacEngine.setShortcutRecording === "function") {
+      BetterMacEngine.setShortcutRecording(recording);
+    }
+  } catch (err) {
+    console.warn("BetterMac setShortcutRecording failed:", err);
+  }
 }
 
 export function updateMouseConfig(patch: Partial<MouseConfig>): void {
@@ -957,6 +1105,52 @@ export function formatModifiers(mask: ModifierMask): string {
   if (mask.shift) parts.push("⇧");
   if (mask.cmd) parts.push("⌘");
   return parts.length > 0 ? parts.join(" + ") : "未设置";
+}
+
+const SHORTCUT_KEY_DISPLAY: Record<string, string> = {
+  Left: "←",
+  Right: "→",
+  Up: "↑",
+  Down: "↓",
+  Return: "↩",
+  Space: "Space",
+  Tab: "⇥",
+  Backspace: "⌫",
+  Slash: "/",
+  Backslash: "\\",
+  Minus: "-",
+  Equal: "=",
+  LeftBracket: "[",
+  RightBracket: "]",
+  Semicolon: ";",
+  Quote: "'",
+  Comma: ",",
+  Period: ".",
+  Grave: "`",
+};
+
+export function formatShortcutKey(key: string): string {
+  return SHORTCUT_KEY_DISPLAY[key] ?? key.toUpperCase();
+}
+
+export function formatWindowShortcut(modifiers: ModifierMask, key: string): string {
+  const parts: string[] = [];
+  if (modifiers.ctrl) parts.push("⌃");
+  if (modifiers.opt) parts.push("⌥");
+  if (modifiers.shift) parts.push("⇧");
+  if (modifiers.cmd) parts.push("⌘");
+  if (key) parts.push(formatShortcutKey(key));
+  return parts.join("");
+}
+
+export function shortcutChordEqual(
+  a: { modifiers: ModifierMask; key: string },
+  b: { modifiers: ModifierMask; key: string },
+): boolean {
+  return (
+    modifiersEqual(a.modifiers, b.modifiers) &&
+    a.key.toLowerCase() === b.key.toLowerCase()
+  );
 }
 
 export function formatLeaderKey(kind: LeaderKeyKind): string {

@@ -315,7 +315,7 @@ impl Drag {
         let (window, baseline) = match source {
             Source::Managed(win) => (win, None),
             Source::Native(p, cfg) => {
-                let win = AxWindow::under_cursor(p.x, p.y)?;
+                let mut win = AxWindow::under_cursor(p.x, p.y)?;
                 if win
                     .bundle_id
                     .as_ref()
@@ -324,6 +324,7 @@ impl Drag {
                 {
                     return None;
                 }
+                win.set_disable_enhanced_ui_on_restore(cfg.disable_enhanced_ui);
                 let start = (p, win.position()?, win.size()?);
                 (Arc::new(win), Some(start))
             }
@@ -459,15 +460,26 @@ fn send(event: Event) {
                             BetterMacRuntime::shared().snap_window(window, op);
                         }
                     }
-                    let request = Box::new(Placement(live, drag.window.clone(), op));
-                    unsafe {
-                        dispatch_after_f(
-                            dispatch_time(0, 40_000_000),
-                            ptr::addr_of_mut!(_dispatch_main_q),
-                            Box::into_raw(request).cast(),
-                            apply,
-                        )
+                    let schedule = |delay_ns: i64, live: Weak<()>, window: Arc<AxWindow>, op: WindowFrameOp| {
+                        let request = Box::new(Placement(live, window, op));
+                        unsafe {
+                            dispatch_after_f(
+                                dispatch_time(0, delay_ns),
+                                ptr::addr_of_mut!(_dispatch_main_q),
+                                Box::into_raw(request).cast(),
+                                apply,
+                            )
+                        };
                     };
+                    schedule(40_000_000, live.clone(), drag.window.clone(), op);
+                    if let WindowFrameOp::Restore { origin, size } = op {
+                        schedule(
+                            120_000_000,
+                            live,
+                            drag.window.clone(),
+                            WindowFrameOp::VerifyRestore { origin, size },
+                        );
+                    }
                 } else {
                     BetterMacRuntime::shared().snap_window(drag.window.clone(), op);
                 }

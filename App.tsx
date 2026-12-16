@@ -33,6 +33,7 @@ import { GlassSwitch } from "./src/ui/GlassSwitch";
 import { Icon, type IconName } from "./src/ui/Icon";
 import { LauncherHud } from "./src/ui/LauncherHud";
 import { BrandLogo } from "./src/ui/PageHeader";
+import { checkForUpdatesManually, checkForUpdatesQuietly } from "./src/state/updater";
 
 interface NavItem {
   id: NavSection;
@@ -168,9 +169,15 @@ function MainApp() {
       pollHudState();
     }
   }, 55);
+  // Silent update check shortly after launch, then every 6 hours.
+  const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+  const updateFirstId = setTimeout(() => void checkForUpdatesQuietly(), 15_000);
+  const updatePollId = setInterval(() => void checkForUpdatesQuietly(), UPDATE_CHECK_INTERVAL_MS);
   cleanup(() => {
     clearInterval(pollId);
     clearInterval(hudPollId);
+    clearTimeout(updateFirstId);
+    clearInterval(updatePollId);
   });
 
   const hideSettingsWindow = () => {
@@ -288,6 +295,10 @@ function MainApp() {
           label: "登录时启动",
           checked: launchAtLogin(),
           onSelect: () => handleToggleLogin(!launchAtLogin()),
+        },
+        {
+          label: "检查更新…",
+          onSelect: () => void checkForUpdatesManually(),
         },
         {
           label: "退出 BetterMac",

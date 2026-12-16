@@ -5,7 +5,7 @@ use std::ptr;
 use std::sync::Arc;
 
 use crate::config::RunningAppInfo;
-use crate::geometry::{Point2D, Size2D};
+use crate::geometry::{Point2D, Size2D, apply_frame_steps};
 use crate::macos::ffi::*;
 
 /// Check whether this process currently holds macOS Accessibility permission.
@@ -417,6 +417,29 @@ unsafe fn nsstring_prop(obj: *mut c_void, selector: &CStr) -> Option<String> {
     }
 }
 
+/// Lightweight retained reference to a window's `AXUIElementRef` used only for identity matching
+/// (e.g., per-window Revert history) without modifying or holding app-level AX state.
+pub struct AxWindowHandle(AXUIElementRef);
+
+unsafe impl Send for AxWindowHandle {}
+unsafe impl Sync for AxWindowHandle {}
+
+impl AxWindowHandle {
+    pub fn matches(&self, win: &AxWindow) -> bool {
+        !self.0.is_null()
+            && !win.window.is_null()
+            && unsafe { CFEqual(self.0 as CFTypeRef, win.window as CFTypeRef) != 0 }
+    }
+}
+
+impl Drop for AxWindowHandle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CFRelease(self.0 as CFTypeRef) };
+        }
+    }
+}
+
 /// RAII handle for a macOS Accessibility window and its owning application element.
 pub struct AxWindow {
     window: AXUIElementRef,
@@ -424,6 +447,7 @@ pub struct AxWindow {
     pub pid: i32,
     pub bundle_id: Option<String>,
     enhanced_ui_was_enabled: bool,
+    disable_enhanced_ui_on_restore: bool,
 }
 
 // SAFETY: AX handles support cross-thread IPC. Local writes go through perform_write.
@@ -512,8 +536,113 @@ impl AxWindow {
                 pid,
                 bundle_id,
                 enhanced_ui_was_enabled: false,
+                disable_enhanced_ui_on_restore: false,
             })
         }
+    }
+
+/// Return the process identifier of macOS's currently frontmost application via `NSWorkspace`.
+fn frontmost_app_pid() -> Option<i32> {
+    let _pool = AutoreleasePool::new();
+    unsafe {
+        let ws_cls = objc_getClass(c"NSWorkspace".as_ptr());
+        if ws_cls.is_null() {
+            return None;
+        }
+        let sel_shared = sel_registerName(c"sharedWorkspace".as_ptr());
+        let msg_id: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let ws = msg_id(ws_cls, sel_shared);
+        if ws.is_null() {
+            return None;
+        }
+        let sel_front = sel_registerName(c"frontmostApplication".as_ptr());
+        let app = msg_id(ws, sel_front);
+        if app.is_null() {
+            return None;
+        }
+        let sel_pid = sel_registerName(c"processIdentifier".as_ptr());
+        let msg_i32: extern "C" fn(*mut c_void, *mut c_void) -> i32 =
+            std::mem::transmute(objc_msgSend as *const ());
+        let pid = msg_i32(app, sel_pid);
+        (pid > 0).then_some(pid)
+    }
+}
+
+/// Locate the currently focused (or main) window of the frontmost application.
+    /// Uses `NSWorkspace.frontmostApplication` first because `AXFocusedApplication` on the
+    /// SystemWide element frequently fails with `kAXErrorCannotComplete` (-25204) on macOS.
+    pub fn focused(require_resizable: bool) -> Option<Self> {
+        unsafe {
+            let app = if let Some(pid) = Self::frontmost_app_pid() {
+                let elem = AXUIElementCreateApplication(pid);
+                if elem.is_null() {
+                    copy_system_focused_app()?
+                } else {
+                    elem
+                }
+            } else {
+                copy_system_focused_app()?
+            };
+
+            let mut candidates: Vec<AXUIElementRef> = Vec::with_capacity(8);
+            if let Some(w) = copy_window_attr(app, "AXFocusedWindow") {
+                candidates.push(w);
+            }
+            if let Some(w) = copy_window_attr(app, "AXMainWindow") {
+                if !candidates
+                    .iter()
+                    .any(|&c| CFEqual(c as CFTypeRef, w as CFTypeRef) != 0)
+                {
+                    candidates.push(w);
+                } else {
+                    CFRelease(w as CFTypeRef);
+                }
+            }
+            append_app_windows(app, &mut candidates, 16);
+
+            let mut selected: Option<Self> = None;
+            for window in candidates {
+                if selected.is_some() {
+                    CFRelease(window as CFTypeRef);
+                    continue;
+                }
+                let mut pid: i32 = 0;
+                if AXUIElementGetPid(window, &mut pid) != kAXErrorSuccess || pid <= 0 {
+                    CFRelease(window as CFTypeRef);
+                    continue;
+                }
+                let candidate = Self {
+                    window,
+                    app: CFRetain(app as CFTypeRef) as AXUIElementRef,
+                    pid,
+                    bundle_id: bundle_id_for_pid(pid),
+                    enhanced_ui_was_enabled: false,
+                    disable_enhanced_ui_on_restore: false,
+                };
+                let usable = candidate.position().is_some()
+                    && candidate.size().is_some()
+                    && if require_resizable {
+                        candidate.can_snap()
+                    } else {
+                        candidate.can_move()
+                    };
+                if usable {
+                    selected = Some(candidate);
+                }
+            }
+
+            CFRelease(app as CFTypeRef);
+            selected
+        }
+    }
+
+    pub fn set_disable_enhanced_ui_on_restore(&mut self, enabled: bool) {
+        self.disable_enhanced_ui_on_restore = enabled;
+    }
+
+    pub fn handle(&self) -> AxWindowHandle {
+        AxWindowHandle(unsafe { CFRetain(self.window as CFTypeRef) as AXUIElementRef })
     }
 
     pub fn is_fullscreen(&self) -> bool {
@@ -528,6 +657,15 @@ impl AxWindow {
                 return res;
             }
             false
+        }
+    }
+
+    pub fn can_move(&self) -> bool {
+        let mut settable = 0;
+        let attr = CfStr::new("AXPosition");
+        unsafe {
+            AXUIElementIsAttributeSettable(self.window, attr.0, &mut settable) == kAXErrorSuccess
+                && settable != 0
         }
     }
 
@@ -622,6 +760,97 @@ impl AxWindow {
         activate_pid(self.pid);
     }
 
+    /// Temporarily disable `AXEnhancedUserInterface` for the duration of `f` if needed,
+    /// then restore it immediately afterward. Prevents `AXSize` from being ignored or animated
+    /// in Chrome / Electron / VS Code / accessibility-enabled apps during snap or shortcut placement.
+    fn with_suspended_enhanced_ui<R>(&self, f: impl FnOnce() -> R) -> R {
+        struct Guard(AXUIElementRef);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe {
+                        let attr = CfStr::new("AXEnhancedUserInterface");
+                        let _ = AXUIElementSetAttributeValue(self.0, attr.0, kCFBooleanTrue);
+                    }
+                }
+            }
+        }
+
+        let mut _guard = Guard(ptr::null_mut());
+        if self.disable_enhanced_ui_on_restore
+            && !self.enhanced_ui_was_enabled
+            && !self.is_local()
+            && !self.app.is_null()
+        {
+            unsafe {
+                let attr = CfStr::new("AXEnhancedUserInterface");
+                let mut val: CFTypeRef = ptr::null();
+                if AXUIElementCopyAttributeValue(self.app, attr.0, &mut val) == kAXErrorSuccess
+                    && !val.is_null()
+                {
+                    let was_on =
+                        CFGetTypeID(val) == CFBooleanGetTypeID() && CFBooleanGetValue(val) != 0;
+                    CFRelease(val);
+                    if was_on {
+                        let _ = AXUIElementSetAttributeValue(self.app, attr.0, kCFBooleanFalse);
+                        _guard = Guard(self.app);
+                    }
+                }
+            }
+        }
+        f()
+    }
+
+    /// Reliably apply both target `origin` and `size`, suspending `AXEnhancedUserInterface`
+    /// if configured and verifying readback across display / edge constraints.
+    pub fn set_frame_reliably(&self, origin: Point2D, size: Size2D) {
+        self.with_suspended_enhanced_ui(|| {
+            apply_frame_steps(
+                origin,
+                size,
+                |p| self.set_position(p),
+                |s| self.set_size(s),
+                || self.position(),
+                || self.size(),
+            );
+        });
+    }
+
+    /// Resize and center the window inside `(work_origin, work_size)`, re-centering using
+    /// the window's actual size if the app enforced a minimum width or height.
+    pub fn set_centered_frame_reliably(
+        &self,
+        work_origin: Point2D,
+        work_size: Size2D,
+        size: Size2D,
+    ) {
+        self.with_suspended_enhanced_ui(|| {
+            let initial_origin = Point2D {
+                x: (work_origin.x + (work_size.width - size.width) * 0.5).round(),
+                y: (work_origin.y + (work_size.height - size.height) * 0.5).round(),
+            };
+            apply_frame_steps(
+                initial_origin,
+                size,
+                |p| self.set_position(p),
+                |s| self.set_size(s),
+                || self.position(),
+                || self.size(),
+            );
+            if let Some(actual) = self.size() {
+                let centered = Point2D {
+                    x: (work_origin.x + (work_size.width - actual.width).max(0.0) * 0.5).round(),
+                    y: (work_origin.y + (work_size.height - actual.height).max(0.0) * 0.5).round(),
+                };
+                if let Some(pos) = self.position() {
+                    if (pos.x - centered.x).abs() > 1.5 || (pos.y - centered.y).abs() > 1.5 {
+                        self.set_position(centered);
+                    }
+                }
+            }
+        });
+    }
+
     /// Temporarily disable `AXEnhancedUserInterface` (prevents lag on Chrome / Electron / VS Code).
     pub fn suspend_enhanced_ui(&mut self) {
         if self.app.is_null() {
@@ -666,6 +895,63 @@ impl Drop for AxWindow {
                 CFRelease(self.app as CFTypeRef);
             }
         }
+    }
+}
+
+unsafe fn copy_system_focused_app() -> Option<AXUIElementRef> {
+    unsafe {
+        let sys = AXUIElementCreateSystemWide();
+        if sys.is_null() {
+            return None;
+        }
+        let attr = CfStr::new("AXFocusedApplication");
+        let mut val: CFTypeRef = ptr::null();
+        let err = AXUIElementCopyAttributeValue(sys, attr.0, &mut val);
+        CFRelease(sys as CFTypeRef);
+        if err == kAXErrorSuccess && !val.is_null() {
+            Some(val as AXUIElementRef)
+        } else {
+            None
+        }
+    }
+}
+
+unsafe fn copy_window_attr(app: AXUIElementRef, attr_name: &str) -> Option<AXUIElementRef> {
+    unsafe {
+        let attr = CfStr::new(attr_name);
+        let mut val: CFTypeRef = ptr::null();
+        if AXUIElementCopyAttributeValue(app, attr.0, &mut val) == kAXErrorSuccess && !val.is_null() {
+            return Some(val as AXUIElementRef);
+        }
+        None
+    }
+}
+
+unsafe fn append_app_windows(
+    app: AXUIElementRef,
+    out: &mut Vec<AXUIElementRef>,
+    max_count: usize,
+) {
+    unsafe {
+        let attr = CfStr::new("AXWindows");
+        let mut val: CFTypeRef = ptr::null();
+        if AXUIElementCopyAttributeValue(app, attr.0, &mut val) != kAXErrorSuccess || val.is_null() {
+            return;
+        }
+        if CFGetTypeID(val) == CFArrayGetTypeID() {
+            let count = (CFArrayGetCount(val).max(0) as usize).min(max_count);
+            for idx in 0..count {
+                let elem = CFArrayGetValueAtIndex(val, idx as CFIndex);
+                if !elem.is_null()
+                    && !out
+                        .iter()
+                        .any(|&existing| CFEqual(existing as CFTypeRef, elem) != 0)
+                {
+                    out.push(CFRetain(elem) as AXUIElementRef);
+                }
+            }
+        }
+        CFRelease(val);
     }
 }
 

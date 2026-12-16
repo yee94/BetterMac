@@ -9,3 +9,4 @@ pub mod pointer;
 mod right_gesture;
 mod resize_preview;
 mod snap;
+mod window_shortcuts;

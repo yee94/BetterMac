@@ -10,11 +10,12 @@ use std::time::{Duration, Instant};
 
 use crate::config::{
     AlreadyFrontAction, EngineConfig, EngineStatus, LauncherBinding, LauncherHudState,
-    MouseButtonAction, WindowConfig, WindowTriggerMode,
+    MouseButtonAction, WindowConfig, WindowShortcutAction, WindowTriggerMode,
 };
 use crate::debounce::ClickDebouncer;
 use crate::geometry::{
     Point2D, Size2D, WindowFrameOp, WindowOpKind, compute_window_frame_op, detect_resize_edges,
+    frame_matches,
 };
 use crate::launcher::{LauncherEffect, QuickLauncherMachine};
 use crate::macos::accessibility::{self, AxWindow};
@@ -23,7 +24,9 @@ use crate::macos::ffi::*;
 use crate::macos::pointer::PointerController;
 use crate::macos::resize_preview::ResizePreview;
 use crate::macos::right_gesture::{Outcome, RightGesture};
+use crate::macos::window_shortcuts::dispatch_window_shortcut;
 use crate::smooth::{SmoothScrollState, quantize_nonzero_pixel, transform_scroll_deltas};
+use crate::window_shortcuts::match_window_shortcut;
 
 const MIN_WINDOW_SIZE: Size2D = Size2D {
     width: 180.0,
@@ -66,7 +69,9 @@ impl WindowGesture {
                 self.origin = origin;
                 self.size = size;
             }
-            WindowFrameOp::Restore { .. } => unreachable!(),
+            WindowFrameOp::Restore { .. }
+            | WindowFrameOp::VerifyRestore { .. }
+            | WindowFrameOp::CenterIn { .. } => unreachable!(),
         }
         self.anchor = self.last;
         self.kind = if resize {
@@ -88,6 +93,8 @@ struct TapLocalState {
     swallow_cancelled_button: Option<i64>,
     /// Consume matching Esc KeyUp after cancelling a window session.
     swallow_esc_up: bool,
+    /// Window shortcut keys whose KeyDown was intercepted; only swallow their matching KeyUp.
+    swallowed_window_shortcut_keys: Vec<u16>,
     /// Auxiliary mouse buttons whose Down event was intercepted for remapping; only swallow their matching Up.
     swallowed_remapped_buttons: Vec<i64>,
     debouncer: ClickDebouncer,
@@ -312,6 +319,8 @@ pub struct BetterMacRuntime {
     tap_state: Mutex<TapLocalState>,
     window_session_active: AtomicBool,
     window_needs_lock: AtomicBool,
+    window_shortcut_swallowed_count: AtomicUsize,
+    shortcut_recording: AtomicBool,
     remapped_swallowed_count: AtomicUsize,
     cursor_app_cache: Mutex<Option<CursorAppCacheEntry>>,
     launcher_state: Mutex<QuickLauncherMachine>,
@@ -353,6 +362,8 @@ impl BetterMacRuntime {
                     tap_state: Mutex::new(TapLocalState::default()),
                     window_session_active: AtomicBool::new(false),
                     window_needs_lock: AtomicBool::new(false),
+                    window_shortcut_swallowed_count: AtomicUsize::new(0),
+                    shortcut_recording: AtomicBool::new(false),
                     remapped_swallowed_count: AtomicUsize::new(0),
                     cursor_app_cache: Mutex::new(None),
                     launcher_state: Mutex::new(QuickLauncherMachine::default()),
@@ -487,7 +498,9 @@ impl BetterMacRuntime {
                 local.hover_cancelled = false;
                 local.swallow_cancelled_button = None;
                 local.swallow_esc_up = false;
+                local.swallowed_window_shortcut_keys.clear();
             }
+            self.window_shortcut_swallowed_count.store(0, Ordering::Release);
         }
 
         if !gestures_enabled && let Ok(mut local) = self.tap_state.lock() {
@@ -574,6 +587,7 @@ impl BetterMacRuntime {
         self.tap_starting.store(false, Ordering::SeqCst);
         self.window_session_active.store(false, Ordering::SeqCst);
         self.window_needs_lock.store(false, Ordering::SeqCst);
+        self.window_shortcut_swallowed_count.store(0, Ordering::SeqCst);
         self.remapped_swallowed_count.store(0, Ordering::SeqCst);
         self.window_queue.clear_pending();
         if let Ok(mut local) = self.tap_state.lock() {
@@ -584,6 +598,7 @@ impl BetterMacRuntime {
             local.hover_cancelled = false;
             local.swallow_cancelled_button = None;
             local.swallow_esc_up = false;
+            local.swallowed_window_shortcut_keys.clear();
             local.swallowed_remapped_buttons.clear();
             local.right_gesture.cancel();
         }
@@ -678,6 +693,11 @@ impl BetterMacRuntime {
             last_triggered_label,
             trigger_seq,
         }
+    }
+
+    /// Pause global window shortcut interception while the settings UI records a hotkey.
+    pub fn set_shortcut_recording(&self, recording: bool) {
+        self.shortcut_recording.store(recording, Ordering::Release);
     }
 
     /// Trigger a binding directly (used by "Test / Launch" button in UI).
@@ -915,9 +935,14 @@ impl BetterMacRuntime {
         match event_type {
             // Keyboard hot path: guaranteed sub-microsecond pass-through for normal typing.
             kCGEventKeyDown | kCGEventKeyUp => {
-                if cfg.window.enabled && self.window_session_active.load(Ordering::Relaxed) {
-                    if self.handle_window_event(&cfg, proxy, event_type, event) {
+                if cfg.window.enabled {
+                    if self.handle_window_shortcut_event(&cfg, event_type, event) {
                         return ptr::null_mut();
+                    }
+                    if self.window_session_active.load(Ordering::Relaxed) {
+                        if self.handle_window_event(&cfg, proxy, event_type, event) {
+                            return ptr::null_mut();
+                        }
                     }
                 }
                 if cfg.launcher.enabled {
@@ -1229,6 +1254,80 @@ impl BetterMacRuntime {
         }
     }
 
+    /// Lock-free fast-path handler for global window layout/movement shortcuts.
+    fn handle_window_shortcut_event(
+        &self,
+        cfg: &EngineConfig,
+        event_type: CGEventType,
+        event: CGEventRef,
+    ) -> bool {
+        if event_type == kCGEventKeyUp {
+            if self.window_shortcut_swallowed_count.load(Ordering::Acquire) == 0 {
+                return false;
+            }
+            let key_code =
+                unsafe { CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) } as u16;
+            if let Ok(mut local) = self.tap_state.lock() {
+                if let Some(pos) = local
+                    .swallowed_window_shortcut_keys
+                    .iter()
+                    .position(|&k| k == key_code)
+                {
+                    local.swallowed_window_shortcut_keys.remove(pos);
+                    self.window_shortcut_swallowed_count
+                        .store(local.swallowed_window_shortcut_keys.len(), Ordering::Release);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        if event_type != kCGEventKeyDown
+            || !cfg.window.shortcuts_enabled
+            || cfg.window.shortcuts.is_empty()
+            || self.shortcut_recording.load(Ordering::Acquire)
+        {
+            return false;
+        }
+
+        let flags = unsafe { CGEventGetFlags(event) };
+        let key_code =
+            unsafe { CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) } as u16;
+        let Some(matched) = match_window_shortcut(&cfg.window.shortcuts, key_code, flags) else {
+            return false;
+        };
+
+        let is_repeat =
+            unsafe { CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) } != 0;
+        let allow_repeat = matches!(matched.action, WindowShortcutAction::Move { .. });
+
+        if !is_repeat {
+            if let Ok(mut local) = self.tap_state.lock() {
+                // Cancel any Hover move/resize session started while pressing overlapping modifiers
+                // (e.g. Hover uses Ctrl+Cmd while shortcuts use Ctrl+Opt+Cmd) and suppress Hover
+                // until modifiers are released so releasing Opt first never drags the tiled window.
+                self.end_window_session(&mut local);
+                local.snap.cancel();
+                if cfg.window.trigger_mode == WindowTriggerMode::Hover {
+                    local.hover_cancelled = true;
+                }
+                if !local.swallowed_window_shortcut_keys.contains(&key_code) {
+                    local.swallowed_window_shortcut_keys.push(key_code);
+                    self.window_shortcut_swallowed_count
+                        .store(local.swallowed_window_shortcut_keys.len(), Ordering::Release);
+                }
+                self.window_session_active.store(local.swallow_esc_up, Ordering::Release);
+                self.window_needs_lock.store(local.needs_window_lock(), Ordering::Release);
+            }
+        }
+
+        if !is_repeat || allow_repeat {
+            self.window_actions_count.fetch_add(1, Ordering::Relaxed);
+            dispatch_window_shortcut(matched.action.clone(), cfg.window.clone());
+        }
+        true
+    }
+
     /// Returns `true` when the event is consumed by the Window Engine.
     fn handle_window_event(
         &self,
@@ -1466,7 +1565,13 @@ impl BetterMacRuntime {
                 match desired {
                     None => {
                         self.end_window_session(local);
-                        local.hover_cancelled = false;
+                        const ALL_MODS: u64 = kCGEventFlagMaskShift
+                            | kCGEventFlagMaskControl
+                            | kCGEventFlagMaskAlternate
+                            | kCGEventFlagMaskCommand;
+                        if (flags & ALL_MODS) == 0 {
+                            local.hover_cancelled = false;
+                        }
                         false
                     }
                     Some(is_resize) => {
@@ -1786,9 +1891,19 @@ fn apply_window_frame_op(window: &AxWindow, op: WindowFrameOp) {
             }
         }
         WindowFrameOp::Restore { origin, size } => {
-            window.set_position(origin);
-            window.set_size(size);
-            window.set_position(origin);
+            window.set_frame_reliably(origin, size);
+        }
+        WindowFrameOp::VerifyRestore { origin, size } => {
+            if !frame_matches(window.position(), window.size(), origin, size, 2.0) {
+                window.set_frame_reliably(origin, size);
+            }
+        }
+        WindowFrameOp::CenterIn {
+            work_origin,
+            work_size,
+            size,
+        } => {
+            window.set_centered_frame_reliably(work_origin, work_size, size);
         }
     }
 }

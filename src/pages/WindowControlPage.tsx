@@ -20,6 +20,7 @@ import { GlassSwitch } from "../ui/GlassSwitch";
 import { ModifierPicker } from "../ui/ModifierPicker";
 import { PageHeader } from "../ui/PageHeader";
 import { SettingRow } from "../ui/SettingRow";
+import { WindowShortcutsSection } from "../ui/WindowShortcutsSection";
 
 const TRIGGER_OPTIONS = [
   { value: "drag" as WindowTriggerMode, label: "按键 + 鼠标拖动" },
@@ -38,7 +39,7 @@ export function WindowControlPage() {
       {/* Spacious macOS native header */}
       <PageHeader
         title="窗口操控"
-        subtitle="在窗口任意位置按修饰键拖移、缩放，或拖到屏幕边缘自动吸附分屏。"
+        subtitle="任意位置拖移与缩放、边缘吸附分屏，或用快捷键一键布局窗口。"
         toggle={{
           checked: w().enabled,
           disabled: !config().masterEnabled,
@@ -195,6 +196,9 @@ export function WindowControlPage() {
       >
         <FeatureIllustration name="window-snap" height={124} state={{ snapEnabled: w().snapEnabled }} />
       </GlassCard>
+
+      {/* Custom global window layout shortcuts */}
+      <WindowShortcutsSection moduleDisabled={moduleDisabled()} />
 
       {/* Behavior & polish */}
       <GlassCard icon="sparkles" title="交互体验与保护">

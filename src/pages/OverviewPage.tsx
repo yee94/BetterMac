@@ -65,7 +65,13 @@ export function OverviewPage() {
       w.triggerMode === "hover"
         ? `${moveKey} 悬停移窗与缩放`
         : `${moveKey} 拖移 · ${formatModifiers(w.resizeModifiers).replaceAll(" + ", "")} 缩放`;
-    return w.snapEnabled ? `${base} · 吸附` : base;
+    const parts = [base];
+    if (w.snapEnabled) parts.push("吸附");
+    const shortcutCount = w.shortcutsEnabled
+      ? w.shortcuts.filter((s) => s.enabled).length
+      : 0;
+    if (shortcutCount > 0) parts.push(`${shortcutCount} 项快捷键`);
+    return parts.join(" · ");
   };
 
   const mouseSummary = () => {

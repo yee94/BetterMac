@@ -128,6 +128,10 @@ unsafe extern "C" {
 
     pub fn CFRelease(cf: CFTypeRef);
     pub fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
+    pub fn CFEqual(cf1: CFTypeRef, cf2: CFTypeRef) -> Boolean;
+    pub fn CFArrayGetTypeID() -> usize;
+    pub fn CFArrayGetCount(the_array: CFTypeRef) -> CFIndex;
+    pub fn CFArrayGetValueAtIndex(the_array: CFTypeRef, idx: CFIndex) -> CFTypeRef;
     pub fn CFStringCreateWithCString(
         alloc: CFAllocatorRef,
         c_str: *const c_char,

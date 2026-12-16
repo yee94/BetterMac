@@ -42,6 +42,77 @@ pub enum WindowFrameOp {
         origin: Point2D,
         size: Size2D,
     },
+    /// Post-snap check: no-op if the window already matches `(origin, size)`,
+    /// otherwise re-applies full frame placement (catches slow native drag teardowns).
+    VerifyRestore {
+        origin: Point2D,
+        size: Size2D,
+    },
+    /// Place and size a window, then re-center inside `work` using its actual (possibly min-size-clamped) size.
+    CenterIn {
+        work_origin: Point2D,
+        work_size: Size2D,
+        size: Size2D,
+    },
+}
+
+/// Returns true when actual origin and size both match target within `tolerance` points.
+pub fn frame_matches(
+    actual_origin: Option<Point2D>,
+    actual_size: Option<Size2D>,
+    target_origin: Point2D,
+    target_size: Size2D,
+    tolerance: f64,
+) -> bool {
+    let (Some(pos), Some(sz)) = (actual_origin, actual_size) else {
+        return false;
+    };
+    (pos.x - target_origin.x).abs() <= tolerance
+        && (pos.y - target_origin.y).abs() <= tolerance
+        && (sz.width - target_size.width).abs() <= tolerance
+        && (sz.height - target_size.height).abs() <= tolerance
+}
+
+/// Reliably place a window at `(origin, size)` across displays and constrained apps:
+/// 1. Resize first so oversized windows shrink before moving (prevents screen-edge clamping).
+/// 2. Move to `origin` (transfers window to target display / corner).
+/// 3. Verify size; if clamped before the move (e.g. smaller source display or lower Y), resize again.
+/// 4. Verify origin; if resizing shifted origin, re-apply origin (and final size if needed).
+pub fn apply_frame_steps<FPos, FSize, GPos, GSize>(
+    origin: Point2D,
+    size: Size2D,
+    mut set_pos: FPos,
+    mut set_size: FSize,
+    mut get_pos: GPos,
+    mut get_size: GSize,
+) where
+    FPos: FnMut(Point2D),
+    FSize: FnMut(Size2D),
+    GPos: FnMut() -> Option<Point2D>,
+    GSize: FnMut() -> Option<Size2D>,
+{
+    const TOL: f64 = 1.5;
+    let size_ok = |actual: Option<Size2D>| {
+        actual.is_some_and(|s| {
+            (s.width - size.width).abs() <= TOL && (s.height - size.height).abs() <= TOL
+        })
+    };
+    let pos_ok = |actual: Option<Point2D>| {
+        actual.is_some_and(|p| (p.x - origin.x).abs() <= TOL && (p.y - origin.y).abs() <= TOL)
+    };
+
+    set_size(size);
+    set_pos(origin);
+
+    if !size_ok(get_size()) {
+        set_size(size);
+    }
+    if !pos_ok(get_pos()) {
+        set_pos(origin);
+        if !size_ok(get_size()) {
+            set_size(size);
+        }
+    }
 }
 
 /// Pure O(1) frame calculation for a move or resize drag/hover event.
@@ -262,6 +333,55 @@ mod tests {
             compute_resized_frame(origin, size, 500.0, 0.0, edges, min_size);
         assert_eq!(new_size.width, 180.0);
         assert_eq!(new_origin.x, 200.0 + 220.0);
+    }
+
+    #[test]
+    fn apply_frame_steps_handles_cross_display_clamping_and_normal_fast_path() {
+        use std::cell::Cell;
+
+        // 1. Normal same-display snap: succeeds in exactly 2 writes (size + pos).
+        let pos = Cell::new(Point2D { x: 100.0, y: 100.0 });
+        let sz = Cell::new(Size2D { width: 1200.0, height: 800.0 });
+        let writes = Cell::new(0usize);
+        let target_pos = Point2D { x: 756.0, y: 38.0 };
+        let target_sz = Size2D { width: 756.0, height: 944.0 };
+        apply_frame_steps(
+            target_pos,
+            target_sz,
+            |p| {
+                pos.set(p);
+                writes.set(writes.get() + 1);
+            },
+            |s| {
+                sz.set(s);
+                writes.set(writes.get() + 1);
+            },
+            || Some(pos.get()),
+            || Some(sz.get()),
+        );
+        assert_eq!((pos.get(), sz.get(), writes.get()), (target_pos, target_sz, 2));
+
+        // 2. Growing across displays: first set_size is clamped by 900px source display,
+        //    set_pos moves to 1440px display, second set_size succeeds!
+        let pos = Cell::new(Point2D { x: 50.0, y: 50.0 });
+        let sz = Cell::new(Size2D { width: 800.0, height: 600.0 });
+        let ext_pos = Point2D { x: 1440.0, y: 25.0 };
+        let ext_sz = Size2D { width: 1280.0, height: 1415.0 };
+        apply_frame_steps(
+            ext_pos,
+            ext_sz,
+            |p| pos.set(p),
+            |s| {
+                let max_h = if pos.get().x < 1440.0 { 875.0 } else { 1415.0 };
+                sz.set(Size2D {
+                    width: s.width,
+                    height: s.height.min(max_h),
+                });
+            },
+            || Some(pos.get()),
+            || Some(sz.get()),
+        );
+        assert_eq!((pos.get(), sz.get()), (ext_pos, ext_sz));
     }
 
     #[test]
