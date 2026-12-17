@@ -31,7 +31,11 @@ import {
 import { springMotion, supportsLiquidGlass, usePalette } from "./src/theme/tokens";
 import { GlassSwitch } from "./src/ui/GlassSwitch";
 import { Icon, type IconName } from "./src/ui/Icon";
-import { LauncherHud } from "./src/ui/LauncherHud";
+import {
+  computeLauncherHudPosition,
+  LauncherHud,
+  launcherHudWindowSize,
+} from "./src/ui/LauncherHud";
 import { BrandLogo } from "./src/ui/PageHeader";
 import { checkForUpdatesManually, checkForUpdatesQuietly } from "./src/state/updater";
 
@@ -599,6 +603,7 @@ function Root() {
         kind="overlay"
         open={showFloatingHud()}
         transparent
+        backdrop="none"
         shadow={false}
         frame="none"
         level="aboveDock"
@@ -607,8 +612,8 @@ function Root() {
         activate={false}
         focusable={false}
         resizable={false}
-        defaultPosition="center"
-        defaultSize={{ width: 460, height: 590 }}
+        defaultPosition={computeLauncherHudPosition()}
+        defaultSize={launcherHudWindowSize}
       >
         <LauncherHud />
       </Window>

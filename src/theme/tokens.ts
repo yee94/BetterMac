@@ -51,6 +51,32 @@ export interface BetterMacPalette {
   popupBg: string;
 }
 
+export const launcherHudPalette = {
+  surface: "rgba(12, 12, 13, 0.72)",
+  surfaceSheen:
+    "linear-gradient(180deg, rgba(255, 255, 255, 0.032) 0%, rgba(255, 255, 255, 0.004) 24%, rgba(0, 0, 0, 0.16) 100%)",
+  footerBg: "rgba(0, 0, 0, 0.18)",
+  rim: "rgba(255, 255, 255, 0.068)",
+  rimTop: "rgba(255, 255, 255, 0.105)",
+  rimBottom: "rgba(255, 255, 255, 0.035)",
+  divider: "rgba(255, 255, 255, 0.06)",
+  rowHighlight: "rgba(255, 255, 255, 0.075)",
+  rowHighlightBorder: "rgba(255, 255, 255, 0.08)",
+  iconWellBg: "rgba(255, 255, 255, 0.065)",
+  iconWellBorder: "rgba(255, 255, 255, 0.08)",
+  keyBg: "rgba(255, 255, 255, 0.06)",
+  keyBorder: "rgba(255, 255, 255, 0.09)",
+  keyTopRim: "rgba(255, 255, 255, 0.13)",
+  keyActiveBg: "rgba(245, 245, 245, 0.92)",
+  keyActiveFg: "#111112",
+  textPrimary: "rgba(255, 255, 255, 0.92)",
+  textSecondary: "rgba(255, 255, 255, 0.44)",
+  textMuted: "rgba(255, 255, 255, 0.30)",
+  textKey: "rgba(255, 255, 255, 0.72)",
+  shadow:
+    "0 24px 64px rgba(0, 0, 0, 0.56), 0 8px 20px rgba(0, 0, 0, 0.32), 0 0 0 0.5px rgba(0, 0, 0, 0.62)",
+};
+
 export function isDarkMode(): boolean {
   return colorScheme() === "dark";
 }

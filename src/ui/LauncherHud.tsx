@@ -1,4 +1,5 @@
-import { Image, Text, View } from "nsh";
+import { effect, Image, type Point, Text, View } from "nsh";
+import { currentWindow, displays, isAvailable, type Display } from "nsh/desktop";
 import {
   config,
   getTargetIconUri,
@@ -8,7 +9,7 @@ import {
   type LauncherBinding,
   type LeaderKeyKind,
 } from "../state/store";
-import { liquidGlassSurface, usePalette } from "../theme/tokens";
+import { launcherHudPalette as colors } from "../theme/tokens";
 import { Icon, type IconName } from "./Icon";
 
 function formatLeaderBadge(kind: LeaderKeyKind): string {
@@ -58,7 +59,7 @@ function formatBindingSubtitle(binding: LauncherBinding): string {
   if (binding.actionType === "group") {
     const enabledChildren = (binding.children ?? []).filter((c) => c.enabled);
     if (enabledChildren.length === 0) {
-      return "空分组 · 可在设置中添加子快捷键";
+      return "空分组";
     }
     const preview = enabledChildren
       .slice(0, 4)
@@ -69,130 +70,153 @@ function formatBindingSubtitle(binding: LauncherBinding): string {
       : preview;
   }
   if (binding.actionType === "folder") {
-    return binding.target || "目录";
+    return binding.target || "";
   }
   if (binding.actionType === "url") {
-    return binding.target.replace(/^https?:\/\//i, "").replace(/\/$/, "") || "网页链接";
+    return binding.target.replace(/^https?:\/\//i, "").replace(/\/$/, "");
   }
   if (binding.actionType === "command") {
-    return binding.target || "终端命令";
+    return binding.target || "";
   }
   if (binding.target.startsWith("/") || binding.target.startsWith("~")) {
     return binding.target;
   }
-  return "应用程序";
+  return "";
 }
 
+function formatActionTypeTag(binding: LauncherBinding): string {
+  switch (binding.actionType) {
+    case "group":
+      return "分组";
+    case "folder":
+      return "目录";
+    case "url":
+      return "网页";
+    case "command":
+      return "命令";
+    default:
+      return "应用";
+  }
+}
+
+const fallbackIcons: Record<LauncherBinding["actionType"], IconName> = {
+  group: "layers",
+  folder: "folder",
+  url: "globe",
+  command: "terminal",
+  app: "sparkles",
+};
+
 function HudTargetIcon(props: { binding: LauncherBinding }) {
-  const pal = () => usePalette();
   const iconUri = () =>
     props.binding.actionType === "group" ? null : getTargetIconUri(props.binding);
-
-  const badgeTone = (): {
-    icon: IconName;
-    bg: string;
-    border: string;
-    fg: string;
-  } => {
-    const p = pal();
-    switch (props.binding.actionType) {
-      case "group":
-        return {
-          icon: "layers",
-          bg: p.accentSoft,
-          border: p.accentBorder,
-          fg: p.accent,
-        };
-      case "folder":
-        return {
-          icon: "folder",
-          bg: p.isDark ? "rgba(255, 255, 255, 0.09)" : "rgba(24, 24, 27, 0.07)",
-          border: p.isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(24, 24, 27, 0.15)",
-          fg: p.isDark ? "#E4E4E7" : "#27272A",
-        };
-      case "url":
-        return {
-          icon: "globe",
-          bg: p.isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(24, 24, 27, 0.06)",
-          border: p.isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(24, 24, 27, 0.14)",
-          fg: p.isDark ? "#D4D4D8" : "#3F3F46",
-        };
-      case "command":
-        return {
-          icon: "terminal",
-          bg: p.isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(24, 24, 27, 0.06)",
-          border: p.isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(24, 24, 27, 0.14)",
-          fg: p.isDark ? "#D4D4D8" : "#3F3F46",
-        };
-      default:
-        return {
-          icon: "sparkles",
-          bg: p.controlBg,
-          border: p.controlBorder,
-          fg: p.textSecondary,
-        };
-    }
-  };
-
   return (
-    <If
-      when={Boolean(iconUri())}
-      else={
-        <View
-          style={{
-            width: 34,
-            height: 34,
-            borderRadius: 9.5,
-            borderCurve: "continuous",
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: badgeTone().bg,
-            backgroundImage: pal().isDark
-              ? "linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.01) 100%)"
-              : "linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(255, 255, 255, 0.12) 100%)",
-            borderWidth: 0.5,
-            borderColor: badgeTone().border,
-            borderTopColor: pal().isDark
-              ? "rgba(255, 255, 255, 0.24)"
-              : "rgba(255, 255, 255, 0.90)",
-          }}
-        >
-          <Icon name={badgeTone().icon} size={18} color={badgeTone().fg} />
-        </View>
-      }
-    >
-      <View
-        style={{
-          width: 34,
-          height: 34,
-          borderRadius: 9.5,
-          borderCurve: "continuous",
-          alignItems: "center",
-          justifyContent: "center",
-          overflow: "hidden",
-        }}
+    <View style={{ width: 22, height: 22, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+      <If
+        when={Boolean(iconUri())}
+        else={
+          <View
+            style={{
+              width: 21,
+              height: 21,
+              borderRadius: 5.5,
+              borderCurve: "continuous",
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: colors.iconWellBg,
+              borderWidth: 0.5,
+              borderColor: colors.iconWellBorder,
+            }}
+          >
+            <Icon name={fallbackIcons[props.binding.actionType]} size={12.5} color={colors.textKey} />
+          </View>
+        }
       >
-        <Image
-          src={iconUri()!}
-          style={{
-            width: 34,
-            height: 34,
-            objectFit: "contain",
-          }}
-        />
-      </View>
-    </If>
+        <Image src={iconUri()!} style={{ width: 21, height: 21, objectFit: "contain" }} />
+      </If>
+    </View>
   );
 }
 
+function MiniKeycap(props: { label: string }) {
+  return (
+    <View
+      style={{
+        minWidth: 20,
+        height: 19,
+        paddingHorizontal: 5.5,
+        borderRadius: 5,
+        borderCurve: "continuous",
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: colors.keyBg,
+        borderWidth: 0.5,
+        borderColor: colors.keyBorder,
+        borderTopColor: colors.keyTopRim,
+      }}
+    >
+      <Text style={{ fontSize: 10, fontWeight: "600", color: colors.textKey }}>
+        {props.label}
+      </Text>
+    </View>
+  );
+}
+
+const HEADER_HEIGHT = 50;
+const FOOTER_HEIGHT = 38;
+const BODY_PADDING_Y = 8;
+const CHROME_HEIGHT = HEADER_HEIGHT + FOOTER_HEIGHT + BODY_PADDING_Y * 2 + 1;
+const ROW_HEIGHT = 36;
+const MIN_ROWS = 7;
+const MAX_ROWS = 9;
+const GOLDEN_RATIO = (1 + Math.sqrt(5)) / 2;
+const MAX_PANEL_HEIGHT = CHROME_HEIGHT + MAX_ROWS * ROW_HEIGHT;
+const MAX_PANEL_WIDTH = Math.round(MAX_PANEL_HEIGHT * GOLDEN_RATIO);
+
+// Generous transparent margins so the diffused ambient shadow never clips against NSWindow bounds.
+const SHADOW_INSET_X = 84;
+const SHADOW_INSET_TOP = 48;
+const SHADOW_INSET_BOTTOM = 104;
+
+export const launcherHudWindowSize = {
+  width: MAX_PANEL_WIDTH + SHADOW_INSET_X * 2,
+  height: MAX_PANEL_HEIGHT + SHADOW_INSET_TOP + SHADOW_INSET_BOTTOM,
+};
+
 /**
- * Floating native macOS Liquid Glass vertical command palette shown above all
- * windows while holding the Quick Launcher leader key (or in HUD preview mode).
+ * Compute an upper-center Spotlight/Raycast-style origin for the HUD overlay window,
+ * anchoring the card's top edge at ~16% down the display's usable height.
  */
+export function computeLauncherHudPosition(preferredDisplay?: Display | null): Point | "center" {
+  const list = isAvailable ? displays() : [];
+  const target = preferredDisplay ?? list.find((d) => d.primary) ?? list[0];
+  if (!target) return "center";
+
+  const vb = target.visibleBounds;
+  const x = Math.round(vb.origin.x + (vb.size.width - launcherHudWindowSize.width) / 2);
+  const topOffset = Math.round(Math.min(Math.max(vb.size.height * 0.145, 64), 164));
+  const cardTopY = Math.min(
+    vb.origin.y + topOffset,
+    Math.max(vb.origin.y + 16, vb.origin.y + vb.size.height - MAX_PANEL_HEIGHT - 24),
+  );
+  const y = Math.round(cardTopY - SHADOW_INSET_TOP);
+  return { x, y };
+}
+
 export function LauncherHud() {
-  const pal = () => usePalette();
   const lcfg = () => config().launcher;
   const isPreviewMode = () => hudPreviewOpen() && !hudState().visible;
+
+  // Keep the overlay window anchored at the upper-center of the active/primary display.
+  if (isAvailable) {
+    const win = currentWindow();
+    effect(() => {
+      const origin = computeLauncherHudPosition();
+      if (origin !== "center") {
+        win.setBounds({ origin, size: launcherHudWindowSize });
+      }
+    });
+  }
 
   const activeGroupPath = () =>
     isPreviewMode() ? hudPreviewGroupPath() : (hudState().activeGroupPath ?? []);
@@ -202,379 +226,355 @@ export function LauncherHud() {
   const groupChain = () => groupContext().chain;
   const inSubgroup = () => groupChain().length > 0;
 
-  const groupCount = () =>
-    activeBindings().filter((b) => b.actionType === "group").length;
-
-  const footerLeftLabel = () => {
-    const count = activeBindings().length;
-    const groups = groupCount();
-    if (groups > 0) {
-      return `${count} 项可用 · 含 ${groups} 个分组`;
-    }
-    return `${count} 项可用`;
-  };
+  const columns = () => Math.max(1, Math.ceil(activeBindings().length / MAX_ROWS));
+  const rows = () =>
+    Math.max(
+      columns() > 1 ? 8 : MIN_ROWS,
+      Math.ceil(activeBindings().length / columns()),
+    );
+  const panelHeight = () => CHROME_HEIGHT + rows() * ROW_HEIGHT;
+  const panelWidth = () => Math.round(panelHeight() * GOLDEN_RATIO);
+  const groupCount = () => activeBindings().filter((b) => b.actionType === "group").length;
 
   return (
     <View
       style={{
         flex: 1,
         alignItems: "center",
-        justifyContent: "center",
-        padding: 14,
+        justifyContent: "flex-start",
+        paddingTop: SHADOW_INSET_TOP,
         pointerEvents: "none",
       }}
     >
+      {/* Outer shadow shell: unclipped so the wide ambient shadow + dark contact ring render seamlessly */}
       <View
-        style={[
-          liquidGlassSurface(24, { variant: "regular" }),
-          {
-            width: 384,
-            maxWidth: "100%",
-            overflow: "hidden",
-            borderTopColor: pal().isDark
-              ? "rgba(255, 255, 255, 0.30)"
-              : "rgba(255, 255, 255, 0.96)",
-            boxShadow: pal().isDark
-              ? "0 26px 60px rgba(0, 0, 0, 0.46), 0 1px 0 rgba(255, 255, 255, 0.16) inset"
-              : "0 22px 52px rgba(15, 23, 42, 0.18), 0 1px 0 rgba(255, 255, 255, 0.96) inset",
-          },
-        ]}
+        style={{
+          width: panelWidth(),
+          height: panelHeight(),
+          borderRadius: 22,
+          borderCurve: "continuous",
+          boxShadow: colors.shadow,
+        }}
       >
-        {/* Top navigation & breadcrumb header */}
+        {/* Inner dark frosted glass container: uses NSVisualEffectView behindWindow blur without forcing an opaque window plate */}
         <View
+          macos={{
+            backdrop: {
+              material: "hudWindow",
+              blending: "behindWindow",
+              state: "active",
+            },
+          }}
           style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 10,
-            paddingHorizontal: 16,
-            paddingTop: 14,
-            paddingBottom: 12,
+            flex: 1,
+            borderRadius: 22,
+            borderCurve: "continuous",
+            overflow: "hidden",
+            backgroundColor: colors.surface,
+            backgroundImage: colors.surfaceSheen,
+            backdropFilter: "blur(36px)",
+            borderWidth: 0.5,
+            borderColor: colors.rim,
+            borderTopColor: colors.rimTop,
+            borderBottomColor: colors.rimBottom,
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}>
-            {/* Sculpted leader key capsule */}
+          {/* Header bar */}
+          <View
+            style={{
+              height: HEADER_HEIGHT,
+              flexDirection: "row",
+              alignItems: "center",
+              paddingHorizontal: 18,
+              gap: 10,
+            }}
+          >
             <View
               style={{
-                paddingHorizontal: 8.5,
                 height: 22,
-                borderRadius: 7,
+                paddingHorizontal: 7.5,
+                borderRadius: 6,
                 borderCurve: "continuous",
                 alignItems: "center",
                 justifyContent: "center",
-                backgroundColor: pal().accentSoft,
-                backgroundImage: pal().isDark
-                  ? "linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.02) 100%)"
-                  : "linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.15) 100%)",
+                backgroundColor: colors.keyBg,
                 borderWidth: 0.5,
-                borderColor: pal().accentBorder,
-                borderTopColor: pal().isDark
-                  ? "rgba(255, 255, 255, 0.28)"
-                  : "rgba(255, 255, 255, 0.88)",
+                borderColor: colors.keyBorder,
+                borderTopColor: colors.keyTopRim,
               }}
             >
               <Text
                 style={{
                   fontSize: 10.5,
-                  fontWeight: "700",
-                  letterSpacing: 0.6,
-                  color: pal().accent,
+                  fontWeight: "600",
+                  letterSpacing: 0.55,
+                  color: colors.textKey,
                 }}
               >
                 {formatLeaderBadge(lcfg().leaderKey)}
               </Text>
             </View>
 
-            {/* Root title or nested group breadcrumb */}
             <If
               when={inSubgroup()}
               else={
                 <Text
                   style={{
-                    fontSize: 13.5,
-                    fontWeight: "600",
+                    flex: 1,
+                    fontSize: 14.5,
+                    fontWeight: "500",
                     letterSpacing: -0.2,
-                    color: pal().textPrimary,
+                    color: colors.textPrimary,
+                    numberOfLines: 1,
                   }}
                 >
                   快捷直达
                 </Text>
               }
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flex: 1 }}>
+              <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text style={{ fontSize: 13.5, fontWeight: "500", color: colors.textSecondary }}>
+                  快捷直达
+                </Text>
                 <Each of={groupChain()} key={(g) => g.id}>
                   {(grp) => (
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                      <Icon name="chevronRight" size={11} color={pal().textMuted} />
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <Icon name="chevronRight" size={11} color={colors.textMuted} />
                       <Text
                         style={{
-                          fontSize: 13,
-                          fontWeight: "600",
-                          letterSpacing: -0.2,
-                          color: pal().textPrimary,
+                          fontSize: 14,
+                          fontWeight: "500",
+                          letterSpacing: -0.15,
+                          color: colors.textPrimary,
                           numberOfLines: 1,
                         }}
                       >
-                        {`${grp().key} · ${grp().label}`}
+                        {grp().label}
                       </Text>
                     </View>
                   )}
                 </Each>
               </View>
             </If>
-          </View>
 
-          {/* Right compact hint or preview pill */}
-          <If
-            when={isPreviewMode()}
-            else={
-              <Text
-                style={{
-                  fontSize: 11,
-                  fontWeight: "500",
-                  color: pal().textMuted,
-                }}
-              >
-                {inSubgroup() ? "⌫ 返回 · Esc 取消" : "松手隐藏 · Esc 取消"}
-              </Text>
-            }
-          >
-            <View
-              style={{
-                paddingHorizontal: 8.5,
-                paddingVertical: 2.5,
-                borderRadius: 999,
-                backgroundColor: pal().accentSoft,
-                borderWidth: 0.5,
-                borderColor: pal().accentBorder,
-              }}
-            >
-              <Text style={{ fontSize: 10.5, fontWeight: "600", color: pal().accent }}>
-                预览
-              </Text>
-            </View>
-          </If>
-        </View>
-
-        <View style={{ height: 0.5, backgroundColor: pal().cardInnerDivider }} />
-
-        {/* Vertical command list body */}
-        <If
-          when={activeBindings().length > 0}
-          else={
-            <View
-              style={{
-                alignItems: "center",
-                justifyContent: "center",
-                paddingHorizontal: 24,
-                paddingVertical: 28,
-                gap: 8,
-              }}
+            <If
+              when={isPreviewMode()}
+              else={
+                <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
+                  {inSubgroup() ? "松手后仍可按子键" : "松手隐藏"}
+                </Text>
+              }
             >
               <View
                 style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: 11,
-                  borderCurve: "continuous",
+                  paddingHorizontal: 8,
+                  paddingVertical: 3,
+                  borderRadius: 999,
+                  backgroundColor: colors.iconWellBg,
+                  borderWidth: 0.5,
+                  borderColor: colors.iconWellBorder,
+                }}
+              >
+                <Text style={{ fontSize: 10.5, fontWeight: "500", color: colors.textSecondary }}>
+                  预览
+                </Text>
+              </View>
+            </If>
+          </View>
+
+          <View style={{ height: 0.5, backgroundColor: colors.divider }} />
+
+          {/* Command list body */}
+          <If
+            when={activeBindings().length > 0}
+            else={
+              <View
+                style={{
+                  flex: 1,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: pal().controlBg,
-                  borderWidth: 0.5,
-                  borderColor: pal().controlBorder,
+                  paddingHorizontal: 24,
+                  gap: 8,
                 }}
               >
-                <Icon
-                  name={inSubgroup() ? "layers" : "sparkles"}
-                  size={17}
-                  color={pal().textMuted}
-                />
+                <View
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
+                    borderCurve: "continuous",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: colors.iconWellBg,
+                    borderWidth: 0.5,
+                    borderColor: colors.iconWellBorder,
+                  }}
+                >
+                  <Icon
+                    name={inSubgroup() ? "layers" : "sparkles"}
+                    size={16}
+                    color={colors.textSecondary}
+                  />
+                </View>
+                <Text style={{ fontSize: 13, fontWeight: "500", color: colors.textPrimary }}>
+                  {inSubgroup() ? "该分组暂无可用子项" : "尚未配置快捷映射"}
+                </Text>
+                <Text style={{ fontSize: 11.5, color: colors.textSecondary, textAlign: "center" }}>
+                  请在「快捷启动」页面添加应用、目录或分组。
+                </Text>
               </View>
-              <Text style={{ fontSize: 13, fontWeight: "600", color: pal().textPrimary }}>
-                {inSubgroup() ? "该分组暂无可用子项" : "尚未配置快捷映射"}
-              </Text>
-              <Text
-                style={{
-                  fontSize: 11.5,
-                  color: pal().textSecondary,
-                  textAlign: "center",
-                }}
-              >
-                请在「快捷启动」页面添加应用、目录或分组。
-              </Text>
-            </View>
-          }
-        >
-          <View style={{ paddingHorizontal: 10, paddingVertical: 8, gap: 3 }}>
-            <Each of={activeBindings()} key={(b) => b.id}>
-              {(b) => {
-                const isGroup = () => b().actionType === "group";
-                const isRecent = () =>
-                  !isPreviewMode() &&
-                  hudState().triggerSeq > 0 &&
-                  hudState().lastTriggeredKey?.toUpperCase() === b().key.toUpperCase() &&
-                  (!hudState().lastTriggeredLabel ||
-                    hudState().lastTriggeredLabel === b().label);
-
-                return (
-                  <View
-                    style={{
-                      minHeight: 50,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 12,
-                      paddingHorizontal: 10,
-                      paddingVertical: 7,
-                      borderRadius: 13.5,
-                      borderCurve: "continuous",
-                      backgroundColor: isRecent()
-                        ? pal().accentSoft
-                        : pal().isDark
-                          ? "rgba(255, 255, 255, 0.032)"
-                          : "rgba(255, 255, 255, 0.44)",
-                      borderWidth: 0.5,
-                      borderColor: isRecent()
-                        ? pal().accentBorder
-                        : pal().isDark
-                          ? "rgba(255, 255, 255, 0.06)"
-                          : "rgba(15, 23, 42, 0.045)",
-                      borderTopColor: isRecent()
-                        ? pal().isDark
-                          ? "rgba(255, 255, 255, 0.24)"
-                          : "rgba(255, 255, 255, 0.88)"
-                        : pal().isDark
-                          ? "rgba(255, 255, 255, 0.09)"
-                          : "rgba(255, 255, 255, 0.72)",
-                    }}
-                  >
-                    {/* Left real macOS icon or refined vector badge */}
-                    <HudTargetIcon binding={b()} />
-
-                    {/* Center title + secondary metadata / group child preview */}
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text
-                        style={{
-                          fontSize: 14,
-                          fontWeight: "600",
-                          letterSpacing: -0.22,
-                          color: pal().textPrimary,
-                          numberOfLines: 1,
-                        }}
-                      >
-                        {b().label}
-                      </Text>
-                      <Text
-                        style={{
-                          fontSize: 11.5,
-                          color: isGroup() ? pal().textSecondary : pal().textMuted,
-                          numberOfLines: 1,
-                        }}
-                      >
-                        {formatBindingSubtitle(b())}
-                      </Text>
-                    </View>
-
-                    {/* Right tactile glass keycap + drill-down chevron */}
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                      <View
-                        style={{
-                          minWidth: 26,
-                          height: 26,
-                          paddingHorizontal: 7,
-                          borderRadius: 7.5,
-                          borderCurve: "continuous",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          backgroundColor: isRecent()
-                            ? pal().accent
-                            : isGroup()
-                              ? pal().accentSoft
-                              : pal().isDark
-                                ? "rgba(255, 255, 255, 0.09)"
-                                : "rgba(255, 255, 255, 0.86)",
-                          backgroundImage: isRecent()
-                            ? pal().pillPrimarySheen
-                            : pal().isDark
-                              ? "linear-gradient(180deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.02) 100%)"
-                              : "linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(241, 245, 249, 0.72) 100%)",
-                          borderWidth: 0.5,
-                          borderColor: isRecent() || isGroup()
-                            ? pal().accentBorder
-                            : pal().controlBorder,
-                          borderTopColor: pal().isDark
-                            ? "rgba(255, 255, 255, 0.26)"
-                            : "rgba(255, 255, 255, 0.96)",
-                          boxShadow: pal().isDark
-                            ? "0 1.5px 4px rgba(0, 0, 0, 0.32)"
-                            : "0 1.5px 3px rgba(15, 23, 42, 0.09)",
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 12,
-                            fontWeight: "700",
-                            letterSpacing: 0.2,
-                            color: isRecent()
-                              ? pal().textOnAccent
-                              : isGroup()
-                                ? pal().accent
-                                : pal().textPrimary,
-                          }}
-                        >
-                          {b().key}
-                        </Text>
-                      </View>
-
-                      <If when={groupCount() > 0}>
-                        <View
-                          style={{
-                            width: 14,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <If when={isGroup()}>
-                            <Icon name="chevronRight" size={13} color={pal().textMuted} />
-                          </If>
-                        </View>
-                      </If>
-                    </View>
-                  </View>
-                );
-              }}
-            </Each>
-          </View>
-        </If>
-
-        {/* Minimal bottom status strip */}
-        <View style={{ height: 0.5, backgroundColor: pal().cardInnerDivider }} />
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            paddingHorizontal: 16,
-            paddingVertical: 9.5,
-          }}
-        >
-          <If
-            when={inSubgroup()}
-            else={
-              <Text style={{ fontSize: 11, fontWeight: "500", color: pal().textMuted }}>
-                {footerLeftLabel()}
-              </Text>
             }
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-              <Icon name="arrowLeft" size={11} color={pal().textMuted} />
-              <Text style={{ fontSize: 11, fontWeight: "500", color: pal().textMuted }}>
-                按 ⌫ 返回上一层
-              </Text>
+            <View
+              style={{
+                flex: 1,
+                flexDirection: "row",
+                flexWrap: "wrap",
+                paddingHorizontal: 10,
+                paddingVertical: BODY_PADDING_Y,
+                alignContent: "flex-start",
+              }}
+            >
+              <Each of={activeBindings()} key={(b) => b.id}>
+                {(b) => {
+                  const isGroup = () => b().actionType === "group";
+                  const subtitle = () => formatBindingSubtitle(b());
+                  const isRecent = () =>
+                    !isPreviewMode() &&
+                    hudState().triggerSeq > 0 &&
+                    hudState().lastTriggeredKey?.toUpperCase() === b().key.toUpperCase() &&
+                    (!hudState().lastTriggeredLabel ||
+                      hudState().lastTriggeredLabel === b().label);
+
+                  return (
+                    <View
+                      style={{
+                        width: Math.floor((panelWidth() - 21) / columns()),
+                        height: ROW_HEIGHT,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 10,
+                        paddingHorizontal: 10,
+                        borderRadius: 9,
+                        borderCurve: "continuous",
+                        backgroundColor: isRecent() ? colors.rowHighlight : "transparent",
+                        borderWidth: isRecent() ? 0.5 : 0,
+                        borderColor: isRecent() ? colors.rowHighlightBorder : "transparent",
+                      }}
+                    >
+                      <HudTargetIcon binding={b()} />
+
+                      <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
+                        <Text
+                          style={{
+                            flexShrink: 1,
+                            maxWidth: columns() === 1 && subtitle() ? "48%" : "100%",
+                            fontSize: 13.5,
+                            fontWeight: "500",
+                            letterSpacing: -0.15,
+                            color: colors.textPrimary,
+                            numberOfLines: 1,
+                          }}
+                        >
+                          {b().label}
+                        </Text>
+                        <If when={columns() === 1 && Boolean(subtitle())}>
+                          <Text
+                            style={{
+                              flex: 1,
+                              fontSize: 12,
+                              color: colors.textSecondary,
+                              numberOfLines: 1,
+                            }}
+                          >
+                            {subtitle()}
+                          </Text>
+                        </If>
+                      </View>
+
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                        <If when={columns() === 1}>
+                          <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
+                            {formatActionTypeTag(b())}
+                          </Text>
+                        </If>
+
+                        <View style={{ width: 10, alignItems: "center", justifyContent: "center" }}>
+                          <If when={isGroup()}>
+                            <Icon name="chevronRight" size={11} color={colors.textMuted} />
+                          </If>
+                        </View>
+
+                        <View
+                          style={{
+                            minWidth: 23,
+                            height: 22,
+                            paddingHorizontal: 6,
+                            borderRadius: 5.5,
+                            borderCurve: "continuous",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            backgroundColor: isRecent() ? colors.keyActiveBg : colors.keyBg,
+                            borderWidth: 0.5,
+                            borderColor: isRecent() ? colors.keyActiveBg : colors.keyBorder,
+                            borderTopColor: isRecent() ? colors.keyActiveBg : colors.keyTopRim,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: "600",
+                              color: isRecent() ? colors.keyActiveFg : colors.textKey,
+                            }}
+                          >
+                            {b().key}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  );
+                }}
+              </Each>
             </View>
           </If>
-          <Text style={{ fontSize: 11, fontWeight: "500", color: pal().textMuted }}>
-            {inSubgroup() ? "支持松手后间隔按子键" : "按住先导键或分组间隔直达"}
-          </Text>
+
+          {/* Grounded bottom action bar */}
+          <View style={{ height: 0.5, backgroundColor: colors.divider }} />
+          <View
+            style={{
+              height: FOOTER_HEIGHT,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingHorizontal: 18,
+              backgroundColor: colors.footerBg,
+            }}
+          >
+            <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>
+              {`${activeBindings().length} 项${groupCount() ? ` · ${groupCount()} 个分组` : ""}`}
+            </Text>
+
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <If
+                when={inSubgroup()}
+                else={
+                  <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>
+                    按对应键直达
+                  </Text>
+                }
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                  <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>返回</Text>
+                  <MiniKeycap label="⌫" />
+                </View>
+              </If>
+              <View style={{ width: 0.5, height: 11, backgroundColor: colors.divider }} />
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>取消</Text>
+                <MiniKeycap label="Esc" />
+              </View>
+            </View>
+          </View>
         </View>
       </View>
     </View>
