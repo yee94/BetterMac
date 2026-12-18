@@ -80,6 +80,21 @@ impl BetterMacEngine {
         }
     }
 
+    /// Suspend asynchronously until the HUD version advances past `last_version` (zero idle wakeups).
+    pub async fn wait_hud_change(last_version: u64) -> u64 {
+        #[cfg(target_os = "macos")]
+        {
+            macos::engine::BetterMacRuntime::shared()
+                .wait_hud_change(last_version)
+                .await
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = last_version;
+            std::future::pending().await
+        }
+    }
+
     /// Immediately execute a JSON-encoded `LauncherBinding` (for testing shortcuts from the UI).
     pub fn trigger_launcher_binding_json(binding_json: String) -> bool {
         let Ok(binding) = serde_json::from_str::<LauncherBinding>(&binding_json) else {

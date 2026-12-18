@@ -9,6 +9,7 @@ use serde::Deserialize;
 use crate::macos::ffi::{AutoreleasePool, objc_getClass, objc_msgSend, sel_registerName};
 
 const ICON_SIZE_PX: isize = 64;
+const MAX_ICON_CACHE_ENTRIES: usize = 128;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -39,9 +40,9 @@ pub struct IconRequest {
     pub target: String,
 }
 
-static ICON_CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+static ICON_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 
-fn icon_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
+fn icon_cache() -> &'static Mutex<HashMap<String, String>> {
     ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -67,15 +68,18 @@ pub fn resolve_target_icons_json(requests_json: &str) -> String {
 fn resolve_icon_cached(cache_key: &str, action_type: &str, target: &str) -> Option<String> {
     if let Ok(guard) = icon_cache().lock() {
         if let Some(cached) = guard.get(cache_key) {
-            return cached.clone();
+            return Some(cached.clone());
         }
     }
 
-    let resolved = resolve_icon_uncached(action_type, target);
+    let resolved = resolve_icon_uncached(action_type, target)?;
     if let Ok(mut guard) = icon_cache().lock() {
+        if guard.len() >= MAX_ICON_CACHE_ENTRIES && !guard.contains_key(cache_key) {
+            guard.clear();
+        }
         guard.insert(cache_key.to_owned(), resolved.clone());
     }
-    resolved
+    Some(resolved)
 }
 
 fn resolve_icon_uncached(action_type: &str, target: &str) -> Option<String> {

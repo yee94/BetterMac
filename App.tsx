@@ -11,6 +11,7 @@ import { WindowControlPage } from "./src/pages/WindowControlPage";
 import {
   activeSection,
   config,
+  getLastPolledHudVersion,
   getModuleRuntimeState,
   hudPreviewOpen,
   hudState,
@@ -22,8 +23,10 @@ import {
   refreshStatus,
   setDockIconVisible,
   setMasterEnabled,
+  settingsWindowAnimating,
   settingsWindowVisible,
   status,
+  syncHudStateFromNative,
   updateLauncherConfig,
   updateMouseConfig,
   updateWindowConfig,
@@ -157,29 +160,64 @@ function MainApp() {
   initializeStore();
 
   const windowVisible = computed(() => win.state()?.visible ?? true);
+  const windowFocused = computed(() => win.state()?.focused ?? true);
+  const windowAnimating = computed(() => windowVisible() && windowFocused());
 
   // Keep status & accessibility state fresh only while the settings window is visible (0 background polling when hidden).
   const pollId = setInterval(() => {
-    if (windowVisible()) {
+    if (windowVisible() && (windowFocused() || !isEngineReady())) {
       refreshStatus();
     }
   }, 2000);
   // Zero-syscall atomic poll for instant floating HUD show/hide while holding Space/leader.
-  const hudPollId = setInterval(() => {
-    if (
+  const hudWatchActive = computed(
+    () =>
       (config().masterEnabled && config().launcher.enabled && config().launcher.showHud) ||
-      hudState().visible
-    ) {
-      pollHudState();
+      hudState().visible,
+  );
+  effect(() => {
+    if (!hudWatchActive()) return;
+    let cancelled = false;
+    const waitHudChange = (BetterMacEngine as { waitHudChange?: (v: number) => Promise<number> })
+      .waitHudChange;
+
+    if (typeof waitHudChange === "function") {
+      void (async () => {
+        pollHudState();
+        let ver =
+          typeof BetterMacEngine.getHudVersion === "function"
+            ? BetterMacEngine.getHudVersion()
+            : getLastPolledHudVersion();
+        while (!cancelled) {
+          try {
+            const nextVer = await waitHudChange(ver);
+            if (cancelled) break;
+            if (typeof nextVer !== "number" || nextVer === ver) {
+              break;
+            }
+            ver = nextVer;
+            syncHudStateFromNative(nextVer);
+          } catch {
+            break;
+          }
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
     }
-  }, 55);
+
+    const fallbackId = setInterval(() => {
+      pollHudState();
+    }, 55);
+    return () => clearInterval(fallbackId);
+  });
   // Silent update check shortly after launch, then every 6 hours.
   const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
   const updateFirstId = setTimeout(() => void checkForUpdatesQuietly(), 15_000);
   const updatePollId = setInterval(() => void checkForUpdatesQuietly(), UPDATE_CHECK_INTERVAL_MS);
   cleanup(() => {
     clearInterval(pollId);
-    clearInterval(hudPollId);
     clearTimeout(updateFirstId);
     clearInterval(updatePollId);
   });
@@ -235,7 +273,9 @@ function MainApp() {
 
   effect(() => {
     const visible = windowVisible();
+    const animating = windowAnimating();
     settingsWindowVisible.set(visible);
+    settingsWindowAnimating.set(animating);
     if (visible) {
       untracked(() => {
         refreshStatus();
@@ -251,16 +291,26 @@ function MainApp() {
       .then(readLoginItem);
   };
 
+  const trayMasterEnabled = computed(() => config().masterEnabled);
+  const trayWindowEnabled = computed(() => config().window.enabled);
+  const trayMouseEnabled = computed(() => config().mouse.enabled);
+  const trayLauncherEnabled = computed(() => config().launcher.enabled);
+
   // Native macOS Menu Bar Tray with quick switches.
   effect(() => {
     if (!isAvailable) return;
-    const cfg = config();
+    const masterEnabled = trayMasterEnabled();
+    const windowEnabled = trayWindowEnabled();
+    const mouseEnabled = trayMouseEnabled();
+    const launcherEnabled = trayLauncherEnabled();
     const visible = windowVisible();
+    const ready = isEngineReady();
+    const loginEnabled = launchAtLogin();
 
     Tray.set({
       icon: trayIcon,
-      tooltip: cfg.masterEnabled
-        ? isEngineReady()
+      tooltip: masterEnabled
+        ? ready
           ? "BetterMac — 运行中"
           : "BetterMac — 待授权"
         : "BetterMac — 已暂停",
@@ -273,32 +323,32 @@ function MainApp() {
         { type: "separator" },
         {
           label: "启用 BetterMac",
-          checked: cfg.masterEnabled,
-          onSelect: () => setMasterEnabled(!cfg.masterEnabled),
+          checked: masterEnabled,
+          onSelect: () => setMasterEnabled(!masterEnabled),
         },
         {
           label: "窗口操控 (移动 / 缩放)",
-          checked: cfg.window.enabled,
-          disabled: !cfg.masterEnabled,
-          onSelect: () => updateWindowConfig({ enabled: !cfg.window.enabled }),
+          checked: windowEnabled,
+          disabled: !masterEnabled,
+          onSelect: () => updateWindowConfig({ enabled: !windowEnabled }),
         },
         {
           label: "鼠标增强 (滚轮 / 指针 / 按键)",
-          checked: cfg.mouse.enabled,
-          disabled: !cfg.masterEnabled,
-          onSelect: () => updateMouseConfig({ enabled: !cfg.mouse.enabled }),
+          checked: mouseEnabled,
+          disabled: !masterEnabled,
+          onSelect: () => updateMouseConfig({ enabled: !mouseEnabled }),
         },
         {
           label: "快捷启动 (按住空格直达)",
-          checked: cfg.launcher.enabled,
-          disabled: !cfg.masterEnabled,
-          onSelect: () => updateLauncherConfig({ enabled: !cfg.launcher.enabled }),
+          checked: launcherEnabled,
+          disabled: !masterEnabled,
+          onSelect: () => updateLauncherConfig({ enabled: !launcherEnabled }),
         },
         { type: "separator" },
         {
           label: "登录时启动",
-          checked: launchAtLogin(),
-          onSelect: () => handleToggleLogin(!launchAtLogin()),
+          checked: loginEnabled,
+          onSelect: () => handleToggleLogin(!loginEnabled),
         },
         {
           label: "检查更新…",

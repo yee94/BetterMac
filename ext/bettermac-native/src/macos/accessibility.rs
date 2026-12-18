@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_void};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::ptr;
 use std::sync::Arc;
 
@@ -36,9 +36,9 @@ pub fn prompt_trust() -> bool {
 
 /// Open System Settings directly to Privacy & Security -> Accessibility.
 pub fn open_accessibility_settings() {
-    let _ = Command::new("open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-        .spawn();
+    spawn_open_and_reap(
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+    );
 }
 
 /// Check whether this process currently holds macOS Input Monitoring permission.
@@ -53,9 +53,20 @@ pub fn request_input_monitoring() -> bool {
 
 /// Open System Settings directly to Privacy & Security -> Input Monitoring.
 pub fn open_input_monitoring_settings() {
-    let _ = Command::new("open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
-        .spawn();
+    spawn_open_and_reap(
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
+    );
+}
+
+fn spawn_open_and_reap(url: &'static str) {
+    let _ = std::thread::spawn(move || {
+        let _ = Command::new("open")
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    });
 }
 
 /// Check macOS built-in `NSWindowShouldDragOnGesture` preference (which conflicts with Ctrl+Cmd drag).

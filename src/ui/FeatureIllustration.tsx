@@ -1,5 +1,5 @@
-import { effect, Image, signal, Text, untracked, View, type ViewStyle } from "nsh";
-import { settingsWindowVisible } from "../state/store";
+import { computed, effect, Image, signal, Text, untracked, View, type ViewStyle } from "nsh";
+import { settingsWindowAnimating } from "../state/store";
 import { isDarkMode } from "../theme/tokens";
 
 export type IllustrationName =
@@ -1301,10 +1301,10 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
   const resizeZone = signal(8);
   const layoutSize = signal<{ w: number; h: number } | null>(null);
 
-  const stepIntervalMs = () => {
+  const stepIntervalMs = computed(() => {
     const name = props.name;
-    const s = st();
     if (name === "mouse-scroll") {
+      const s = st();
       if (s.smoothScroll === false) return 460;
       const preset = s.smoothPreset ?? "balanced";
       if (preset === "crisp") return 460;
@@ -1323,10 +1323,10 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
     if (name === "mouse-buttons") return 1350;
     if (name === "launcher-space-hold" || name === "launcher-hud-pan") return 1250;
     return 1500;
-  };
+  });
 
   effect(() => {
-    if (!settingsWindowVisible() || props.name === "window-resize") return;
+    if (!settingsWindowAnimating() || props.name === "window-resize") return;
     const ms = stepIntervalMs();
     const id = setInterval(() => {
       tick.set((untracked(tick) + 1) % 60);

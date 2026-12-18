@@ -1,4 +1,4 @@
-import { signal, Storage } from "nsh";
+import { computed, signal, Storage } from "nsh";
 import { BetterMacEngine } from "bettermac-native";
 
 export interface ModifierMask {
@@ -424,6 +424,7 @@ export const hudState = signal<LauncherHudState>(INITIAL_HUD_STATE);
 export const hudPreviewOpen = signal(false);
 export const hudPreviewGroupPath = signal<string[]>([]);
 export const settingsWindowVisible = signal(true);
+export const settingsWindowAnimating = signal(true);
 export const targetIcons = signal<Record<string, string>>({});
 export const runningApps = signal<RunningAppInfo[]>([]);
 
@@ -641,9 +642,39 @@ export function refreshTargetIcons(bindings?: LauncherBinding[]): void {
   }
 }
 
-export function isEngineReady(): boolean {
+function statusEqual(a: EngineStatus, b: EngineStatus): boolean {
+  return (
+    a.accessibilityTrusted === b.accessibilityTrusted &&
+    a.inputMonitoringGranted === b.inputMonitoringGranted &&
+    a.tapRunning === b.tapRunning &&
+    a.masterEnabled === b.masterEnabled &&
+    a.windowActive === b.windowActive &&
+    a.mouseActive === b.mouseActive &&
+    a.launcherActive === b.launcherActive &&
+    a.systemDragGestureEnabled === b.systemDragGestureEnabled &&
+    a.pointerAccelOverridden === b.pointerAccelOverridden &&
+    a.windowActionsCount === b.windowActionsCount &&
+    a.smoothScrollFrames === b.smoothScrollFrames &&
+    a.debouncedClicks === b.debouncedClicks &&
+    a.buttonRemapsCount === b.buttonRemapsCount &&
+    a.launcherTriggersCount === b.launcherTriggersCount &&
+    a.lastError === b.lastError
+  );
+}
+
+function setStatusIfChanged(next: EngineStatus): void {
+  if (!statusEqual(status(), next)) {
+    status.set(next);
+  }
+}
+
+const engineReadySignal = computed(() => {
   const st = status();
   return st.accessibilityTrusted && st.tapRunning;
+});
+
+export function isEngineReady(): boolean {
+  return engineReadySignal();
 }
 
 export function getModuleRuntimeState(
@@ -664,7 +695,9 @@ export function pushConfigToNative(next: EngineConfig): void {
   const json = JSON.stringify(next);
   try {
     const statusJson = BetterMacEngine.applyConfigJson(json);
-    status.set(normalizeStatus(safeParseJson<Partial<EngineStatus> | null>(statusJson, null), status()));
+    setStatusIfChanged(
+      normalizeStatus(safeParseJson<Partial<EngineStatus> | null>(statusJson, null), status()),
+    );
   } catch (err) {
     console.warn("BetterMac applyConfig failed:", err);
   }
@@ -960,7 +993,9 @@ export function resetAllConfig(): void {
 export function refreshStatus(): void {
   try {
     const raw = BetterMacEngine.getStatusJson();
-    status.set(normalizeStatus(safeParseJson<Partial<EngineStatus> | null>(raw, null), status()));
+    setStatusIfChanged(
+      normalizeStatus(safeParseJson<Partial<EngineStatus> | null>(raw, null), status()),
+    );
   } catch (err) {
     console.warn("BetterMac getStatus failed:", err);
   }
@@ -968,14 +1003,14 @@ export function refreshStatus(): void {
 
 let lastPolledHudVersion = -1;
 
-export function pollHudState(): void {
+export function getLastPolledHudVersion(): number {
+  return lastPolledHudVersion;
+}
+
+export function syncHudStateFromNative(version?: number): void {
   try {
-    if (typeof BetterMacEngine.getHudVersion === "function") {
-      const ver = BetterMacEngine.getHudVersion();
-      if (ver === lastPolledHudVersion) {
-        return;
-      }
-      lastPolledHudVersion = ver;
+    if (typeof version === "number") {
+      lastPolledHudVersion = version;
     }
     const raw = BetterMacEngine.getHudStateJson();
     const cur = hudState();
@@ -989,6 +1024,22 @@ export function pollHudState(): void {
     ) {
       hudState.set(next);
     }
+  } catch {
+    // Ignore in headless / mock environments when unconfigured.
+  }
+}
+
+export function pollHudState(): void {
+  try {
+    if (typeof BetterMacEngine.getHudVersion === "function") {
+      const ver = BetterMacEngine.getHudVersion();
+      if (ver === lastPolledHudVersion) {
+        return;
+      }
+      syncHudStateFromNative(ver);
+      return;
+    }
+    syncHudStateFromNative();
   } catch {
     // Ignore in headless / mock environments when unconfigured.
   }

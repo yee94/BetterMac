@@ -2,9 +2,12 @@
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
+use std::future::Future;
+use std::pin::Pin;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock, mpsc};
+use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -330,6 +333,7 @@ pub struct BetterMacRuntime {
     launcher_swallowed_count: AtomicUsize,
     launcher_trigger_seq: AtomicU64,
     hud_version: AtomicU64,
+    hud_waiters: Mutex<Vec<Waker>>,
     last_typing_us: AtomicU64,
     hud_telemetry: Mutex<HudTelemetry>,
     system_drag_cached: AtomicBool,
@@ -373,6 +377,7 @@ impl BetterMacRuntime {
                     launcher_swallowed_count: AtomicUsize::new(0),
                     launcher_trigger_seq: AtomicU64::new(0),
                     hud_version: AtomicU64::new(1),
+                    hud_waiters: Mutex::new(Vec::new()),
                     last_typing_us: AtomicU64::new(0),
                     hud_telemetry: Mutex::new(HudTelemetry::default()),
                     system_drag_cached: AtomicBool::new(false),
@@ -399,7 +404,21 @@ impl BetterMacRuntime {
 
     #[inline]
     fn bump_hud_version(&self) {
-        self.hud_version.fetch_add(1, Ordering::Release);
+        self.hud_version.fetch_add(1, Ordering::SeqCst);
+        let waiters: Vec<Waker> = match self.hud_waiters.lock() {
+            Ok(mut list) if !list.is_empty() => std::mem::take(&mut *list),
+            _ => return,
+        };
+        for waker in waiters {
+            waker.wake();
+        }
+    }
+
+    pub fn wait_hud_change(self: &Arc<Self>, last_version: u64) -> HudChangeFuture {
+        HudChangeFuture {
+            runtime: Arc::clone(self),
+            last_version,
+        }
     }
 
     #[inline]
@@ -1810,6 +1829,35 @@ impl BetterMacRuntime {
     }
 }
 
+pub struct HudChangeFuture {
+    runtime: Arc<BetterMacRuntime>,
+    last_version: u64,
+}
+
+impl Future for HudChangeFuture {
+    type Output = u64;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let cur = self.runtime.hud_version.load(Ordering::SeqCst);
+        if cur != self.last_version {
+            return Poll::Ready(cur);
+        }
+        if let Ok(mut waiters) = self.runtime.hud_waiters.lock() {
+            let cur = self.runtime.hud_version.load(Ordering::SeqCst);
+            if cur != self.last_version {
+                return Poll::Ready(cur);
+            }
+            if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
+                if waiters.len() >= 32 {
+                    waiters.remove(0);
+                }
+                waiters.push(cx.waker().clone());
+            }
+        }
+        Poll::Pending
+    }
+}
+
 fn state_active(state: &SmoothScrollState) -> bool {
     state.is_active()
 }
@@ -2153,5 +2201,36 @@ mod tests {
 
         queue.shutdown();
         let _ = worker.join();
+    }
+
+    #[test]
+    fn hud_change_future_wakes_immediately_on_version_bump() {
+        use std::task::Wake;
+
+        struct FlagWaker(AtomicBool);
+        impl Wake for FlagWaker {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let rt = BetterMacRuntime::shared();
+        let initial = rt.hud_version();
+        let mut fut = rt.wait_hud_change(initial);
+
+        let flag = Arc::new(FlagWaker(AtomicBool::new(false)));
+        let waker = Waker::from(Arc::clone(&flag));
+        let mut cx = Context::from_waker(&waker);
+
+        assert_eq!(Pin::new(&mut fut).poll(&mut cx), Poll::Pending);
+        assert!(!flag.0.load(Ordering::SeqCst));
+
+        rt.bump_hud_version();
+        assert!(flag.0.load(Ordering::SeqCst), "bump_hud_version must wake registered waiter");
+
+        match Pin::new(&mut fut).poll(&mut cx) {
+            Poll::Ready(next) => assert!(next > initial),
+            Poll::Pending => panic!("future must resolve immediately after version bump"),
+        }
     }
 }

@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::ptr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -66,43 +66,46 @@ pub fn execute_launcher_binding(binding: LauncherBinding, already_front: Already
 
         match binding.action_type {
             LauncherActionType::App => {
-                // Serialize app toggles: `open` is slower than a key press, so a rapid second press
-                // would otherwise see the app already frontmost and hide it right after it appeared.
-                let _guard = APP_TOGGLE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-                {
-                    let mut last = LAST_APP_TOGGLE.lock().unwrap_or_else(|e| e.into_inner());
-                    if last
-                        .as_ref()
-                        .is_some_and(|(t, at)| *t == target && at.elapsed() < APP_TOGGLE_COOLDOWN)
+                let child = {
+                    // Serialize app toggles: `open` is slower than a key press, so a rapid second press
+                    // would otherwise see the app already frontmost and hide it right after it appeared.
+                    let _guard = APP_TOGGLE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
                     {
-                        return;
+                        let mut last = LAST_APP_TOGGLE.lock().unwrap_or_else(|e| e.into_inner());
+                        if last
+                            .as_ref()
+                            .is_some_and(|(t, at)| *t == target && at.elapsed() < APP_TOGGLE_COOLDOWN)
+                        {
+                            return;
+                        }
+                        *last = Some((target.clone(), Instant::now()));
                     }
-                    *last = Some((target.clone(), Instant::now()));
-                }
 
-                let mut candidates = vec![target.clone()];
-                if target.starts_with('/') && target.ends_with(".app") {
-                    if let Some(bid) = accessibility::read_app_bundle_id(Path::new(&target)) {
-                        candidates.push(bid);
+                    let mut candidates = vec![target.clone()];
+                    if target.starts_with('/') && target.ends_with(".app") {
+                        if let Some(bid) = accessibility::read_app_bundle_id(Path::new(&target)) {
+                            candidates.push(bid);
+                        }
+                    } else if let Some(stem) = target.strip_suffix(".app") {
+                        candidates.push(stem.to_owned());
                     }
-                } else if let Some(stem) = target.strip_suffix(".app") {
-                    candidates.push(stem.to_owned());
-                }
-                match accessibility::toggle_running_app(
-                    &candidates,
-                    already_front == AlreadyFrontAction::Hide,
-                ) {
-                    AppToggle::Hidden | AppToggle::Restored | AppToggle::Kept => return,
-                    AppToggle::NotRunning | AppToggle::Background => {}
-                }
-                if target.starts_with('/') || target.ends_with(".app") {
-                    let _ = Command::new("open").arg("-a").arg(&target).spawn();
-                } else if target.contains('.') {
-                    // Bundle identifier (e.g. com.apple.Safari)
-                    let _ = Command::new("open").args(["-b", &target]).spawn();
-                } else {
-                    let _ = Command::new("open").args(["-a", &target]).spawn();
-                }
+                    match accessibility::toggle_running_app(
+                        &candidates,
+                        already_front == AlreadyFrontAction::Hide,
+                    ) {
+                        AppToggle::Hidden | AppToggle::Restored | AppToggle::Kept => return,
+                        AppToggle::NotRunning | AppToggle::Background => {}
+                    }
+                    if target.starts_with('/') || target.ends_with(".app") {
+                        spawn_null_stdio(Command::new("open").arg("-a").arg(&target))
+                    } else if target.contains('.') {
+                        // Bundle identifier (e.g. com.apple.Safari)
+                        spawn_null_stdio(Command::new("open").args(["-b", &target]))
+                    } else {
+                        spawn_null_stdio(Command::new("open").args(["-a", &target]))
+                    }
+                };
+                reap_child(child);
             }
             LauncherActionType::Url => {
                 let url = if target.contains("://") {
@@ -110,18 +113,32 @@ pub fn execute_launcher_binding(binding: LauncherBinding, already_front: Already
                 } else {
                     format!("https://{target}")
                 };
-                let _ = Command::new("open").arg(&url).spawn();
+                reap_child(spawn_null_stdio(Command::new("open").arg(&url)));
             }
             LauncherActionType::Folder => {
                 let expanded = expand_tilde(&target);
-                let _ = Command::new("open").arg(&expanded).spawn();
+                reap_child(spawn_null_stdio(Command::new("open").arg(&expanded)));
             }
             LauncherActionType::Command => {
-                let _ = Command::new("/bin/zsh").args(["-lc", &target]).spawn();
+                reap_child(spawn_null_stdio(Command::new("/bin/zsh").args(["-lc", &target])));
             }
             LauncherActionType::Group => {}
         }
     });
+}
+
+fn spawn_null_stdio(cmd: &mut Command) -> Option<Child> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()
+}
+
+fn reap_child(child: Option<Child>) {
+    if let Some(mut child) = child {
+        let _ = child.wait();
+    }
 }
 
 fn expand_tilde(raw: &str) -> String {
@@ -143,4 +160,25 @@ fn expand_tilde(raw: &str) -> String {
 fn post_key_chord(key_code: CGKeyCode, flags: CGEventFlags) {
     post_single_key(key_code, true, flags);
     post_single_key(key_code, false, flags);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" {
+        fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    }
+
+    #[test]
+    fn reap_child_reclaims_exited_process_without_leaving_zombie() {
+        const WNOHANG: i32 = 1;
+        let child = spawn_null_stdio(&mut Command::new("/usr/bin/true")).expect("spawn /usr/bin/true");
+        let pid = child.id() as i32;
+        reap_child(Some(child));
+
+        let mut status: i32 = 0;
+        let res = unsafe { waitpid(pid, &mut status, WNOHANG) };
+        assert_eq!(res, -1, "reaped child pid {pid} must not remain waitable as a zombie");
+    }
 }
