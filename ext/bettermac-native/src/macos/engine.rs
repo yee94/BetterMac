@@ -25,7 +25,6 @@ use crate::macos::accessibility::{self, AxWindow};
 use crate::macos::actions::{execute_launcher_binding, perform_button_action, post_single_key};
 use crate::macos::ffi::*;
 use crate::macos::pointer::PointerController;
-use crate::macos::resize_preview::ResizePreview;
 use crate::macos::right_gesture::{Outcome, RightGesture};
 use crate::macos::window_shortcuts::dispatch_window_shortcut;
 use crate::smooth::{SmoothScrollState, quantize_nonzero_pixel, transform_scroll_deltas};
@@ -44,7 +43,6 @@ struct ActiveWindowSession {
     initial_size: Size2D,
     gesture: WindowGesture,
     cursor_override: Option<super::cursor::WindowCursor>,
-    preview: Option<ResizePreview>,
     focus_pending: bool,
 }
 
@@ -1418,7 +1416,6 @@ impl BetterMacRuntime {
         if session.gesture.last == cursor {
             return;
         }
-        session.preview = None;
         if std::mem::take(&mut session.focus_pending) {
             session.window.perform_write(AxWindow::raise_and_focus);
         }
@@ -1599,9 +1596,6 @@ impl BetterMacRuntime {
                         }
                         if let Some(session) = local.window_session.as_mut() {
                             if session.gesture.switch(is_resize) {
-                                session.preview = ResizePreview::begin(
-                                    session.gesture.kind, session.gesture.origin, session.gesture.size,
-                                );
                                 if let Some(indicator) = &session.cursor_override {
                                     indicator.change(session.gesture.kind);
                                 }
@@ -1921,7 +1915,6 @@ fn start_window_session(
             kind, origin: initial_origin, size: initial_size, anchor: cursor, last: cursor,
         },
         cursor_override: from_hover.then(|| super::cursor::WindowCursor::new(kind)),
-        preview: ResizePreview::begin(kind, initial_origin, initial_size),
         focus_pending,
     })
 }
@@ -2083,7 +2076,7 @@ mod tests {
     }
 
     #[test]
-    fn only_resize_modifiers_request_a_preview_before_mouse_motion() {
+    fn only_resize_modifiers_capture_the_anchor_before_mouse_motion() {
         let mut cfg = WindowConfig::default();
         cfg.trigger_mode = WindowTriggerMode::Hover;
         cfg.resize_modifiers.shift = true;

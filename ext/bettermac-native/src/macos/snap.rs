@@ -6,20 +6,66 @@ use std::{
 };
 
 use nsh_platform_macos::objc2_foundation::{NSArray, NSPoint, NSRect, NSSize};
-use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject};
-use objc2_app_kit::{NSColor, NSPanel, NSScreen};
+use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained, runtime::AnyObject};
+use objc2_app_kit::{
+    NSBackingStoreType, NSBox, NSBoxType, NSColor, NSFloatingWindowLevel, NSPanel, NSScreen,
+    NSTitlePosition, NSView, NSWindowAnimationBehavior, NSWindowStyleMask,
+};
 use objc2_quartz_core::{CAGradientLayer, CALayer};
 
 use super::{
     accessibility::AxWindow,
     engine::BetterMacRuntime,
     ffi::*,
-    resize_preview::{preview_panel, rounded_box},
 };
 use crate::{
     config::WindowConfig,
     geometry::{Point2D, Size2D, WindowFrameOp},
 };
+
+fn preview_panel(
+    mtm: MainThreadMarker,
+    frame: NSRect,
+) -> (Retained<NSPanel>, Retained<NSView>) {
+    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+        NSPanel::alloc(mtm),
+        frame,
+        NSWindowStyleMask::NonactivatingPanel,
+        NSBackingStoreType::Buffered,
+        false,
+    );
+    panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
+    panel.setIgnoresMouseEvents(true);
+    panel.setHidesOnDeactivate(false);
+    panel.setHasShadow(false);
+    panel.setOpaque(false);
+    panel.setBackgroundColor(Some(&NSColor::clearColor()));
+    panel.setLevel(NSFloatingWindowLevel);
+    let view = NSView::initWithFrame(
+        NSView::alloc(mtm),
+        NSRect::new(NSPoint::new(0.0, 0.0), frame.size),
+    );
+    panel.setContentView(Some(&view));
+    (panel, view)
+}
+
+fn rounded_box(
+    view: &NSView,
+    bounds: NSRect,
+    radius: f64,
+    fill: &NSColor,
+    line: &NSColor,
+    width: f64,
+) {
+    let shape = NSBox::initWithFrame(NSBox::alloc(view.mtm()), bounds);
+    shape.setBoxType(NSBoxType::Custom);
+    shape.setTitlePosition(NSTitlePosition::NoTitle);
+    shape.setCornerRadius(radius);
+    shape.setBorderWidth(width);
+    shape.setBorderColor(line);
+    shape.setFillColor(fill);
+    view.addSubview(&shape);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Target {
