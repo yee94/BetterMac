@@ -1989,6 +1989,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn typing_fast_path_passes_original_ime_space_and_overlapping_letter() {
+        let rt = BetterMacRuntime::shared();
+        let cfg = rt.config_snapshot();
+        assert!(cfg.master_enabled && cfg.launcher.enabled && cfg.window.enabled);
+        // Feed the callback directly, without posting keystrokes to the user's session.
+        for (code, down) in [(31, true), (31, false), (49, true), (13, true), (49, false), (13, false)] {
+            unsafe {
+                let event = CGEventCreateKeyboardEvent(ptr::null(), code, down);
+                assert!(!event.is_null());
+                CGEventSetFlags(event, 0);
+                let kind = if down { kCGEventKeyDown } else { kCGEventKeyUp };
+                let result = rt.handle_event(ptr::null_mut(), kind, event);
+                CFRelease(event as CFTypeRef);
+                assert_eq!(result, event, "code={code}, down={down}");
+            }
+        }
+        assert!(!rt.launcher_leader_held.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn permission_truth_never_reports_active_without_trust_and_live_tap() {
         let cfg = EngineConfig::default();
 

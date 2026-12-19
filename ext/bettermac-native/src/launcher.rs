@@ -518,6 +518,15 @@ impl QuickLauncherMachine {
                 .last_typing_at
                 .map(|t| now.saturating_duration_since(t))
                 .unwrap_or(Duration::from_secs(10));
+            // IMEs commit candidates on key-down. During typing, let the original
+            // Space through before starting tap-hold arbitration or waking the HUD.
+            if matches!(self.phase, Phase::Idle)
+                && cfg.keep_tap_behavior
+                && prior_idle < Duration::from_millis(cfg.typing_cooldown_ms.into())
+            {
+                self.last_typing_at = Some(now);
+                return LauncherDecision::pass();
+            }
             let mut effects = Vec::new();
             if self.is_hud_visible() {
                 effects.push(LauncherEffect::SetHudVisible(false));
@@ -1155,6 +1164,24 @@ mod tests {
     }
 
     #[test]
+    fn ime_candidate_space_reaches_input_method_on_key_down() {
+        let mut sm = QuickLauncherMachine::default();
+        let cfg = test_cfg();
+        let last_letter = Instant::now();
+        sm.sync_last_typing_at(Some(last_letter));
+        let down = last_letter + Duration::from_millis(80);
+        let press = sm.on_key_down(49, 0, false, down, &cfg);
+        let release = sm.on_key_up(49, down + Duration::from_millis(65), &cfg);
+        assert!(
+            !press.consume,
+            "Space down intercepted, 65ms later release produced {:?}",
+            release.effects
+        );
+        assert!(!release.consume);
+        assert!(press.effects.is_empty() && release.effects.is_empty());
+    }
+
+    #[test]
     fn fast_typing_mid_sentence_never_misfires_bound_key() {
         let mut sm = QuickLauncherMachine::default();
         let cfg = test_cfg();
@@ -1166,20 +1193,28 @@ mod tests {
 
         // 55ms later, presses Space
         let d1 = sm.on_key_down(49, 0, false, t0 + Duration::from_millis(55), &cfg);
-        assert!(d1.consume);
+        assert!(!d1.consume && d1.effects.is_empty());
 
-        // 40ms later, rolls onto bound 'W' (keyCode 13) -> must flush Space and pass 'W' through!
+        // A bound 'W' overlapping the physical Space must pass without replaying Space.
         let d2 = sm.on_key_down(13, 0, false, t0 + Duration::from_millis(95), &cfg);
-        assert!(!d2.consume);
-        assert_eq!(d2.effects.len(), 2); // Space down + Space up
-        assert!(matches!(
-            d2.effects[0],
-            LauncherEffect::PostKey {
-                key_code: 49,
-                key_down: true,
-                ..
-            }
-        ));
+        assert!(!d2.consume && d2.effects.is_empty());
+        assert!(!sm.on_key_up(49, t0 + Duration::from_millis(120), &cfg).consume);
+        assert!(!sm.on_key_up(13, t0 + Duration::from_millis(130), &cfg).consume);
+    }
+
+    #[test]
+    fn space_remains_a_leader_outside_typing_protection() {
+        for (gap, cooldown, keep_tap) in [(115, 115, true), (40, 0, true), (40, 115, false)] {
+            let mut sm = QuickLauncherMachine::default();
+            let mut cfg = test_cfg();
+            cfg.typing_cooldown_ms = cooldown;
+            cfg.keep_tap_behavior = keep_tap;
+            let now = Instant::now();
+            sm.sync_last_typing_at(Some(now));
+            let down = now + Duration::from_millis(gap);
+            assert!(sm.on_key_down(49, 0, false, down, &cfg).consume);
+            assert!(sm.is_leader_active());
+        }
     }
 
     #[test]
