@@ -304,13 +304,14 @@ pub fn toggle_running_app(candidates: &[String], hide_when_front: bool) -> AppTo
             std::mem::transmute(objc_msgSend as *const ());
         let is_hidden = msg_bool(app, sel_registerName(c"isHidden".as_ptr()));
         let is_active = msg_bool(app, sel_registerName(c"isActive".as_ptr()));
+        let has_windows = app_has_windows(app);
 
         if is_hidden {
             msg_bool(app, sel_registerName(c"unhide".as_ptr()));
             activate_app_all_windows(app);
             return AppToggle::Restored;
         }
-        if is_active {
+        if is_active && has_windows != Some(false) {
             if !hide_when_front {
                 // An active application can still have its target window behind another window
                 // or in a non-key state. Reactivate all windows so KeepFocus also repairs that state.
@@ -321,6 +322,37 @@ pub fn toggle_running_app(candidates: &[String], hide_when_front: bool) -> AppTo
             return AppToggle::Hidden;
         }
         AppToggle::Background
+    }
+}
+
+/// Return whether a running application still owns any Accessibility windows.
+/// A running app can remain active after its last document window has been closed.
+unsafe fn app_has_windows(app: *mut c_void) -> Option<bool> {
+    unsafe {
+        let sel_pid = sel_registerName(c"processIdentifier".as_ptr());
+        let msg_i32: extern "C" fn(*mut c_void, *mut c_void) -> i32 =
+            std::mem::transmute(objc_msgSend as *const ());
+        let pid = msg_i32(app, sel_pid);
+        if pid <= 0 {
+            return None;
+        }
+
+        let ax_app = AXUIElementCreateApplication(pid);
+        if ax_app.is_null() {
+            return None;
+        }
+        let windows = copy_window_attr(ax_app, "AXWindows");
+        let has_windows = windows.map(|value| {
+            let count = if CFGetTypeID(value as CFTypeRef) == CFArrayGetTypeID() {
+                CFArrayGetCount(value as CFTypeRef)
+            } else {
+                0
+            };
+            CFRelease(value as CFTypeRef);
+            count > 0
+        });
+        CFRelease(ax_app as CFTypeRef);
+        has_windows
     }
 }
 
