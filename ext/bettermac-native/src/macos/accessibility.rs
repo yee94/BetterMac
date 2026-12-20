@@ -312,6 +312,9 @@ pub fn toggle_running_app(candidates: &[String], hide_when_front: bool) -> AppTo
         }
         if is_active {
             if !hide_when_front {
+                // An active application can still have its target window behind another window
+                // or in a non-key state. Reactivate all windows so KeepFocus also repairs that state.
+                activate_app_all_windows(app);
                 return AppToggle::Kept;
             }
             msg_bool(app, sel_registerName(c"hide".as_ptr()));
