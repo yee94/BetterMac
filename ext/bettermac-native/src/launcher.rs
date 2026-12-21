@@ -1088,7 +1088,7 @@ mod tests {
             keep_tap_behavior: true,
             hold_delay_ms: 170,
             rollover_grace_ms: 130,
-            typing_cooldown_ms: 115,
+            typing_cooldown_ms: 240,
             repeat_space_with_shift: true,
             allow_space_mouse_pan: true,
             show_hud: true,
@@ -1215,6 +1215,22 @@ mod tests {
             assert!(sm.on_key_down(49, 0, false, down, &cfg).consume);
             assert!(sm.is_leader_active());
         }
+    }
+
+    #[test]
+    fn input_method_space_after_a_letter_stays_outside_launcher_window() {
+        let mut sm = QuickLauncherMachine::default();
+        let cfg = test_cfg();
+        let letter_at = Instant::now();
+        sm.sync_last_typing_at(Some(letter_at));
+
+        let space_down = sm.on_key_down(49, 0, false, letter_at + Duration::from_millis(180), &cfg);
+        assert!(!space_down.consume);
+        assert!(space_down.effects.is_empty());
+
+        let space_up = sm.on_key_up(49, letter_at + Duration::from_millis(240), &cfg);
+        assert!(!space_up.consume);
+        assert!(space_up.effects.is_empty());
     }
 
     #[test]

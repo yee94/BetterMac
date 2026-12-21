@@ -378,7 +378,7 @@ export const DEFAULT_CONFIG: EngineConfig = {
     keepTapBehavior: true,
     holdDelayMs: 170,
     rolloverGraceMs: 130,
-    typingCooldownMs: 115,
+    typingCooldownMs: 240,
     repeatSpaceWithShift: true,
     allowSpaceMousePan: true,
     alreadyFrontAction: "hide",
@@ -568,6 +568,10 @@ function mergeConfig(raw: Partial<EngineConfig> | null): EngineConfig {
     launcher: {
       ...DEFAULT_CONFIG.launcher,
       ...(raw.launcher ?? {}),
+      typingCooldownMs:
+        raw.launcher?.typingCooldownMs === 115
+          ? DEFAULT_CONFIG.launcher.typingCooldownMs
+          : (raw.launcher?.typingCooldownMs ?? DEFAULT_CONFIG.launcher.typingCooldownMs),
       bindings,
       excludedApps: Array.isArray(raw.launcher?.excludedApps)
         ? [...raw.launcher.excludedApps]

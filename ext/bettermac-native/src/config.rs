@@ -433,7 +433,7 @@ impl Default for LauncherConfig {
             keep_tap_behavior: true,
             hold_delay_ms: 170,
             rollover_grace_ms: 130,
-            typing_cooldown_ms: 115,
+            typing_cooldown_ms: 240,
             repeat_space_with_shift: true,
             allow_space_mouse_pan: true,
             already_front_action: AlreadyFrontAction::Hide,
