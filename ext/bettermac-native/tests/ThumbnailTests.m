@@ -11,6 +11,8 @@ static NSArray *sources;
 static NSImage *fixture;
 static BOOL pauseCapture;
 static void (^resumeCapture)(CGImageRef, NSError *);
+static void (^resumeSample)(CMSampleBufferRef, NSError *);
+static NSInteger samples;
 
 @interface TestSource : NSObject
 @property CGWindowID windowID;
@@ -47,6 +49,12 @@ static void (^resumeCapture)(CGImageRef, NSError *);
     if (pauseCapture) resumeCapture = [completion copy];
     else completion([fixture CGImageForProposedRect:NULL context:nil hints:nil], nil);
 }
++ (void)captureSampleBufferWithFilter:(id)filter configuration:(SCStreamConfiguration *)config
+                    completionHandler:(void (^)(CMSampleBufferRef, NSError *))completion {
+    assert(filter && !resumeSample && config.width <= 416 && config.height <= 232);
+    ++samples;
+    resumeSample = [completion copy];
+}
 @end
 
 #define SCShareableContent TestContent
@@ -70,6 +78,22 @@ static void drain(void) {
         dispatch_async(dispatch_get_main_queue(), ^{ done = YES; });
         while (!done) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, true);
     }
+}
+
+static void deliverSample(void) {
+    CVPixelBufferRef pixels = NULL;
+    CMVideoFormatDescriptionRef format = NULL;
+    CMSampleBufferRef sample = NULL;
+    CMSampleTimingInfo timing = {kCMTimeInvalid, kCMTimeZero, kCMTimeInvalid};
+    assert(CVPixelBufferCreate(NULL, 64, 36, kCVPixelFormatType_32BGRA, NULL, &pixels) == 0);
+    assert(CMVideoFormatDescriptionCreateForImageBuffer(NULL, pixels, &format) == 0);
+    assert(CMSampleBufferCreateReadyWithImageBuffer(NULL, pixels, format, &timing, &sample) == 0);
+    resumeSample(sample, nil);
+    resumeSample = nil;
+    CFRelease(sample);
+    CFRelease(format);
+    CFRelease(pixels);
+    drain();
 }
 
 int main(void) {
@@ -180,6 +204,52 @@ int main(void) {
         [loader prepareWindows:apps];
         assert(!active.initialThumbnail);
         [loader clear];
+        assert(samples == 0);
+
+        // Inactive fullscreen Space: a failed image can still yield one frame.
+        NSError *internal = [NSError errorWithDomain:SCStreamErrorDomain code:SCStreamErrorInternalError userInfo:nil];
+        [loader load:apps first:9 into:(BMPreviewPanel *)panel];
+        drain();
+        resumeCapture(NULL, internal);
+        resumeCapture = nil;
+        drain();
+        assert(samples == 1 && resumeSample);
+        [loader cancel];
+        [loader load:apps first:9 into:(BMPreviewPanel *)panel];
+        drain();
+        assert(!resumeCapture && samples == 1);
+        deliverSample();
+        assert(updates == 11 && active.initialThumbnail.size.width == 64);
+        [loader cancel];
+        [loader prepareWindows:apps];
+        [loader load:apps first:9 into:(BMPreviewPanel *)panel];
+        drain();
+        assert(active.initialThumbnail && !resumeCapture && samples == 1);
+        [loader clear];
+
+        // Never start a fallback for denied access, a different error domain,
+        // or a closed panel. A late sample must not resurrect a purged image.
+        for (NSError *error in @[[NSError errorWithDomain:SCStreamErrorDomain code:SCStreamErrorUserDeclined userInfo:nil],
+                                 [NSError errorWithDomain:@"other" code:SCStreamErrorInternalError userInfo:nil], internal]) {
+            [loader load:apps first:9 into:(BMPreviewPanel *)panel];
+            drain();
+            if (error == internal) [loader cancel];
+            resumeCapture(NULL, error);
+            resumeCapture = nil;
+            drain();
+            assert(samples == 1 && !resumeSample);
+            [loader clear];
+        }
+        [loader load:apps first:9 into:(BMPreviewPanel *)panel];
+        drain();
+        resumeCapture(NULL, internal);
+        resumeCapture = nil;
+        drain();
+        assert(samples == 2 && resumeSample);
+        [loader clear];
+        deliverSample();
+        [loader prepareWindows:apps];
+        assert(!active.initialThumbnail && updates == 11);
         puts("Thumbnail cache and cancellation tests passed");
     }
 }

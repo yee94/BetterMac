@@ -1,5 +1,6 @@
 #import "BMPreview.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <VideoToolbox/VTUtilities.h>
 
 // Keep an old image while refreshing it, never an image for another document.
 static const NSTimeInterval BMImageLifetime = 60;
@@ -185,16 +186,41 @@ static NSNumber *imageKey(BMWindow *window) {
         config.ignoreShadowsSingleWindow = YES;
         NSUInteger epoch = _epoch;
         _capturing[key] = window;
+        void (^finish)(CGImageRef) = ^(CGImageRef image) {
+            CGImageRef retained = image ? CGImageRetain(image) : NULL;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (epoch == self->_epoch) {
+                    [self->_capturing removeObjectForKey:key];
+                    [self store:retained forWindow:window];
+                    [self drain];
+                }
+                if (retained) CGImageRelease(retained);
+            });
+        };
         [SCScreenshotManager captureImageWithFilter:filter configuration:config
-            completionHandler:^(CGImageRef image, NSError * __unused error) {
-                CGImageRef retained = image ? CGImageRetain(image) : NULL;
+            completionHandler:^(CGImageRef image, NSError *error) {
+                // A fullscreen window in an inactive Space can still supply a
+                // single sample even when the image API reports -3811. Keep
+                // the same verified filter, size and in-flight slot for both.
+                if (image || error.code != SCStreamErrorInternalError || ![error.domain isEqual:SCStreamErrorDomain]) {
+                    finish(image);
+                    return;
+                }
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (epoch == self->_epoch) {
+                    if (epoch != self->_epoch) return;
+                    if (![self->_visible[key].title isEqual:window.title]) {
                         [self->_capturing removeObjectForKey:key];
-                        [self store:retained forWindow:window];
                         [self drain];
+                        return;
                     }
-                    if (retained) CGImageRelease(retained);
+                    [SCScreenshotManager captureSampleBufferWithFilter:filter configuration:config
+                        completionHandler:^(CMSampleBufferRef sample, NSError *failure) {
+                            CVImageBufferRef pixels = sample && !failure ? CMSampleBufferGetImageBuffer(sample) : NULL;
+                            CGImageRef frame = NULL;
+                            if (pixels) VTCreateCGImageFromCVPixelBuffer(pixels, NULL, &frame);
+                            finish(frame);
+                            if (frame) CGImageRelease(frame);
+                        }];
                 });
             }];
     }
