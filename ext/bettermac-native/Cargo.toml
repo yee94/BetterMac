@@ -10,14 +10,14 @@ publish = false
 cc = "1"
 
 [dependencies]
-nsh-core = "0.9.0"
-nsh-base = { version = "0.9.0", default-features = false }
+nsh-core = "=0.10.1"
+nsh-base = { version = "=0.10.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "0.9.0", default-features = false }
+nsh-platform-macos = { version = "=0.10.1", default-features = false }
 objc2 = "0.6.5"
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CALayer", "CAGradientLayer", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSSwitch", "NSSegmentedControl", "NSAccessibilityProtocols", "NSSlider", "NSPopUpButton", "NSButton", "NSTextField", "NSLayoutConstraint", "NSCursor", "NSBox", "NSPanel", "NSWindow", "NSScreen", "NSGraphics"] }

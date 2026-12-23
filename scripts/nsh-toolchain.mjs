@@ -1,10 +1,14 @@
-import { accessSync, constants, existsSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { accessSync, constants } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const nshVersion = '0.10.1';
+const nshRevision = 'b799cb0';
 const nshExecutableName = process.platform === 'win32' ? 'nsh.exe' : 'nsh';
+const bundled = path.join(repoRoot, '.nsh', 'toolchain', `v${nshVersion}`, 'bin', nshExecutableName);
 
 function isExecutable(filePath) {
   try {
@@ -32,49 +36,19 @@ export function buildToolchainEnv(baseEnv = process.env) {
   };
 }
 
-function findLocalToolchainNsh() {
-  const toolchainDir = path.join(repoRoot, '.nsh', 'toolchain');
-  if (!existsSync(toolchainDir)) return null;
-  try {
-    const entries = readdirSync(toolchainDir).sort().reverse();
-    for (const entry of entries) {
-      const candidate = path.join(toolchainDir, entry, 'bin', nshExecutableName);
-      if (isExecutable(candidate)) return candidate;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
 export function resolveNshBinSync(env = buildToolchainEnv()) {
   const explicit = env.NSH_BIN?.trim();
-  if (explicit) {
-    const resolved = path.resolve(explicit);
-    if (isExecutable(resolved)) return resolved;
-    throw new Error(`NSH_BIN 指向的文件不可执行: ${resolved}`);
+  const candidates = explicit ? [path.resolve(explicit)] : [
+    bundled,
+    ...(env.PATH ?? '').split(path.delimiter).filter(Boolean).map(dir => path.join(dir, nshExecutableName)),
+  ];
+  const bin = candidates.find(isExecutable);
+  if (!bin) {
+    if (explicit) throw new Error(`NSH_BIN 指向的文件不可执行: ${explicit}`);
+    throw new Error(`请安装 NSH ${nshVersion}，或设置 NSH_BIN 指向对应版本的可执行文件。`);
   }
-
-  const localBundled = findLocalToolchainNsh();
-  if (localBundled) return localBundled;
-
-  for (const dir of (env.PATH ?? '').split(path.delimiter)) {
-    if (!dir) continue;
-    const candidate = path.join(dir, nshExecutableName);
-    if (isExecutable(candidate)) return candidate;
-  }
-
-  const sharedFallback = path.join(
-    homedir(),
-    'Code',
-    'apps',
-    'ceshiwa-app',
-    '.deps',
-    'nsh-0.9.0',
-    'bin',
-    nshExecutableName,
-  );
-  if (isExecutable(sharedFallback)) return sharedFallback;
-
-  throw new Error('未找到 nsh 可执行文件，请安装 nsh 或设置 NSH_BIN 环境变量。');
+  const expected = `nsh ${nshVersion} (${nshRevision})`;
+  const actual = execFileSync(bin, ['--version'], { env, encoding: 'utf8' }).trim();
+  if (actual !== expected) throw new Error(`需要 ${expected}，${bin} 当前为 ${actual}。`);
+  return bin;
 }

@@ -1,12 +1,6 @@
 name: Setup BetterMac macOS build
 description: Install Node.js, Rust, and the pinned NSH CLI for building BetterMac.
 
-inputs:
-  nsh-version:
-    description: NSH CLI release tag to install
-    required: false
-    default: v0.9.0
-
 runs:
   using: composite
   steps:
@@ -18,19 +12,56 @@ runs:
     - name: Setup Rust toolchain
       uses: dtolnay/rust-toolchain@stable
 
-    - name: Cache Rust build artifacts
-      uses: Swatinem/rust-cache@v2
-      with:
-        prefix-key: v1-rust-nsh-${{ inputs.nsh-version }}
-        workspaces: ext/bettermac-native -> target
-        cache-directories: target
-
-    - name: Install NSH CLI
+    - name: Identify the pinned NSH toolchain
+      id: nsh
       shell: bash
-      env:
-        NSH_VERSION: ${{ inputs.nsh-version }}
       run: |
         set -euo pipefail
-        curl -fsSL https://nsh.dev/install.sh | sh
-        echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
-        "$HOME/.nsh/bin/nsh" --version
+        version=$(node --input-type=module -e 'import { nshVersion } from "./scripts/nsh-toolchain.mjs"; console.log(`v${nshVersion}`)')
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "NSH_INSTALL_DIR=$GITHUB_WORKSPACE/.nsh/toolchain/$version" >> "$GITHUB_ENV"
+
+    # CI populates the default-branch cache. Tags can read it, but caches
+    # written from a tag cannot warm the next release.
+    - name: Restore shared NSH and Cargo build artifacts
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        shared-key: bettermac-${{ steps.nsh.outputs.version }}-v2
+        save-if: ${{ github.ref == 'refs/heads/main' && github.job == 'macos' }}
+        cache-bin: 'false'
+        cache-all-crates: 'true'
+        workspaces: ext/bettermac-native -> target
+        # NSH generates two separate Cargo workspaces, both using root target/.
+        cache-directories: |
+          target
+          .nsh/rust/Cargo.lock
+          .nsh/rust-describe/Cargo.lock
+          .nsh/toolchain/${{ steps.nsh.outputs.version }}
+
+    - name: Verify cached NSH or install the pinned release
+      shell: bash
+      env:
+        NSH_VERSION: ${{ steps.nsh.outputs.version }}
+      run: |
+        set -euo pipefail
+        export NSH_BIN="$NSH_INSTALL_DIR/bin/nsh"
+        if ! node scripts/nsh.mjs --version 2>/dev/null; then
+          curl -fsSL --retry 3 https://nsh.dev/install.sh | sh
+          node scripts/nsh.mjs --version
+        fi
+        echo "NSH_BIN=$NSH_BIN" >> "$GITHUB_ENV"
+        echo "$NSH_INSTALL_DIR/bin" >> "$GITHUB_PATH"
+
+    - name: Reduce cold headless test compilation time
+      shell: bash
+      run: |
+        set -euo pipefail
+        # NSH builds dev dependencies at opt-level 3 for interactive hosts.
+        # CI only runs headless tests. Leave the release runner profile intact.
+        mkdir -p .cargo
+        cat >> .cargo/config.toml <<'EOF'
+
+        [profile.dev.package."*"]
+        opt-level = 0
+        debug = false
+        EOF
