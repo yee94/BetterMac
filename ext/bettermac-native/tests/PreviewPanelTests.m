@@ -1,4 +1,5 @@
 #import "../src/macos/preview/BMPreview.h"
+#import <QuartzCore/CALayer.h>
 #include <assert.h>
 
 @implementation BMWindow
@@ -55,6 +56,15 @@ static BOOL showsImage(NSView *view, NSImage *image) {
     return NO;
 }
 
+static BOOL framed(NSButton *button) {
+    NSView *tile = button.superview;
+    for (NSView *view in tile.subviews) {
+        if (!view.hidden && NSEqualRects(view.frame, tile.bounds) && view.layer.borderWidth >= 2 &&
+            view.layer.cornerRadius > 0 && view.layer.borderColor) return YES;
+    }
+    return NO;
+}
+
 static NSUInteger glassCount(NSView *view, Class material) {
     NSUInteger count = [view isKindOfClass:material] ? 1 : 0;
     for (NSView *child in view.subviews) count += glassCount(child, material);
@@ -98,9 +108,13 @@ int main(void) {
         NSButton *first = button(panel.contentView, @"A");
         NSButton *second = button(panel.contentView, @"B");
         assert(first && second && first.accessibilitySelected && !second.accessibilitySelected);
+        assert(framed(first) && !framed(second));
+        [panel setThumbnail:[[NSImage alloc] initWithSize:NSMakeSize(80, 140)] forWindow:a];
+        assert(framed(first));
         [panel sendEvent:mouse(second, NSEventTypeMouseMoved)];
         assert(second.accessibilitySelected && !first.accessibilitySelected && "Cmd-Tab must follow the pointer to B");
         assert(selected == 1);
+        assert(!framed(first) && framed(second));
         NSButton *close = button(second.superview, @"关闭窗口");
         NSButton *minimize = button(second.superview, @"最小化");
         assert(close && minimize && !close.hidden && !minimize.hidden);
@@ -112,6 +126,7 @@ int main(void) {
         assert(NSWidth(close.frame) == 24 && NSHeight(minimize.frame) == 24);
         [panel selectIndex:0];
         assert(first.accessibilitySelected && close.hidden && minimize.hidden);
+        assert(framed(first) && !framed(second));
         [panel sendEvent:mouse(second, NSEventTypeMouseMoved)];
         assert(second.accessibilitySelected);
         NSSize keyboard = panel.frame.size;
@@ -141,6 +156,7 @@ int main(void) {
         second = button(panel.contentView, @"B");
         [panel sendEvent:mouse(second, NSEventTypeMouseMoved)];
         assert(!second.accessibilitySelected && !button(second.superview, @"关闭窗口").hidden);
+        assert(!framed(second));
         [panel orderOut:nil];
 
         // Rebinding the same controls to a new order must not carry old click
@@ -188,6 +204,7 @@ int main(void) {
         second = button(panel.contentView, @"B");
         [panel sendEvent:mouse(second, NSEventTypeMouseMoved)];
         assert(second.accessibilitySelected && !button(second.superview, @"最小化").hidden);
+        assert(framed(second) && !framed(button(panel.contentView, @"A")));
         assert(glassCount(panel.contentView, material) == 1);
         [panel orderOut:nil];
 

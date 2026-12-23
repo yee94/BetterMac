@@ -1697,7 +1697,7 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
           }}
         </If>
 
-        {/* 2b. window-preview: focus marks under the current windows */}
+        {/* 2b. window-preview: keyboard selection frame and Dock hover mark */}
         <If when={props.name === "window-preview"}>
           {() => {
             const s = () => stage().scale;
@@ -1752,12 +1752,15 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
                   <View
                     style={{
                       position: "absolute",
-                      left: 35 * s(),
-                      top: 95 * s(),
-                      width: 18 * s(),
-                      height: 2 * s(),
-                      borderRadius: s(),
-                      backgroundColor: pal().ink,
+                      left: -3 * s(),
+                      top: 44 * s(),
+                      width: 94 * s(),
+                      height: 50 * s(),
+                      borderRadius: 9 * s(),
+                      borderCurve: "continuous",
+                      borderWidth: Math.max(1, 1.5 * s()),
+                      borderColor: pal().ink,
+                      backgroundColor: pal().fillMuted,
                       transform: [{ translateX: switcherX() }],
                       transitionProperty: "transform",
                       transitionDuration: 420,

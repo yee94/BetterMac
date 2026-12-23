@@ -362,20 +362,34 @@ static BMPreviewLayout BMLayout(NSRect screen, NSRect visible, NSRect icon,
 
 - (void)applyAppearance {
     BOOL focused = _selected || _hovered;
-    // Keep the focus mark on the glass. It remains legible over any window
-    // content and stays put when an asynchronous screenshot arrives.
+    // Frame the entire keyboard target so the highlight stays in place when
+    // a screenshot arrives. Dock hover keeps the small caption marker.
     if (focused && !_indicator) {
-        NSRect mark = _preview ? NSMakeRect(NSMidX(self.bounds) - 18, 0, 36, 3)
-                               : NSMakeRect(2, NSMidY(self.bounds) - 9, 3, 18);
-        _indicator = [[NSView alloc] initWithFrame:mark];
+        _indicator = [[NSView alloc] initWithFrame:self.bounds];
         _indicator.wantsLayer = YES;
-        _indicator.layer.cornerRadius = 1.5;
-        [self addSubview:_indicator positioned:NSWindowBelow relativeTo:_activate];
+        _indicator.layer.cornerCurve = kCACornerCurveContinuous;
+        [self addSubview:_indicator positioned:NSWindowBelow relativeTo:nil];
     }
     _indicator.hidden = !focused;
     if (focused) {
         [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
-            self->_indicator.layer.backgroundColor = NSColor.labelColor.CGColor;
+            CALayer *layer = self->_indicator.layer;
+            NSColor *ink = NSColor.labelColor;
+            if (self->_selected) {
+                BOOL contrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+                BOOL dark = BMIsDarkAppearance(self.effectiveAppearance);
+                self->_indicator.frame = self.bounds;
+                layer.cornerRadius = BMPanelCornerRadius - BMInset;
+                layer.borderWidth = contrast ? 3 : 2;
+                layer.borderColor = [ink colorWithAlphaComponent:contrast ? 1 : dark ? 0.82 : 0.65].CGColor;
+                layer.backgroundColor = [ink colorWithAlphaComponent:dark ? 0.14 : 0.09].CGColor;
+            } else {
+                self->_indicator.frame = self->_preview ? NSMakeRect(NSMidX(self.bounds) - 18, 0, 36, 3)
+                                                       : NSMakeRect(2, NSMidY(self.bounds) - 9, 3, 18);
+                layer.cornerRadius = 1.5;
+                layer.borderWidth = 0;
+                layer.backgroundColor = ink.CGColor;
+            }
         }];
     }
     _caption.textColor = (_minimized && !focused) ? NSColor.secondaryLabelColor : NSColor.labelColor;
@@ -651,13 +665,14 @@ static BMPreviewLayout BMLayout(NSRect screen, NSRect visible, NSRect icon,
         }
     }
     if (_hover == tile) return;
-    [self setHoveredTile:tile];
-    if (!_dockMode && tile && tile != _selection) {
+    BOOL select = !_dockMode && tile && tile != _selection;
+    if (select) {
         _selection.selected = NO;
         _selection = tile;
         _selection.selected = YES;
-        if (self.onHover) self.onHover([_tiles indexOfObjectIdenticalTo:tile]);
     }
+    [self setHoveredTile:tile];
+    if (select && self.onHover) self.onHover([_tiles indexOfObjectIdenticalTo:tile]);
 }
 
 - (void)setThumbnail:(NSImage *)image forWindow:(BMWindow *)window {
