@@ -1,5 +1,5 @@
 import { computed, effect, Image, signal, Text, untracked, View, type ViewStyle } from "nsh";
-import { settingsWindowAnimating } from "../state/store";
+import { currentWindow } from "nsh/desktop";
 import { isDarkMode } from "../theme/tokens";
 
 export type IllustrationName =
@@ -1443,6 +1443,11 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
   const tick = signal(0);
   const resizeZone = signal(8);
   const layoutSize = signal<{ w: number; h: number } | null>(null);
+  const win = currentWindow();
+  const settingsWindowAnimating = computed(() => {
+    const state = win.state();
+    return !state || (state.visible && state.focused);
+  });
 
   const stepIntervalMs = computed(() => {
     const name = props.name;

@@ -429,8 +429,6 @@ export const status = signal<EngineStatus>(INITIAL_STATUS);
 export const hudState = signal<LauncherHudState>(INITIAL_HUD_STATE);
 export const hudPreviewOpen = signal(false);
 export const hudPreviewGroupPath = signal<string[]>([]);
-export const settingsWindowVisible = signal(true);
-export const settingsWindowAnimating = signal(true);
 export const targetIcons = signal<Record<string, string>>({});
 export const runningApps = signal<RunningAppInfo[]>([]);
 

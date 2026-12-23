@@ -23,8 +23,6 @@ import {
   refreshStatus,
   setDockIconVisible,
   setMasterEnabled,
-  settingsWindowAnimating,
-  settingsWindowVisible,
   status,
   syncHudStateFromNative,
   updateLauncherConfig,
@@ -161,7 +159,6 @@ function MainApp() {
 
   const windowVisible = computed(() => win.state()?.visible ?? true);
   const windowFocused = computed(() => win.state()?.focused ?? true);
-  const windowAnimating = computed(() => windowVisible() && windowFocused());
 
   // Keep status & accessibility state fresh only while the settings window is visible (0 background polling when hidden).
   const pollId = setInterval(() => {
@@ -272,16 +269,13 @@ function MainApp() {
   };
 
   effect(() => {
-    const visible = windowVisible();
-    const animating = windowAnimating();
-    settingsWindowVisible.set(visible);
-    settingsWindowAnimating.set(animating);
-    if (visible) {
-      untracked(() => {
-        refreshStatus();
-        readLoginItem();
-      });
-    }
+    if (!windowVisible()) return;
+    // Refresh on both focus transitions while settings are visible.
+    windowFocused();
+    untracked(() => {
+      refreshStatus();
+      readLoginItem();
+    });
   });
 
   const handleToggleLogin = (enabled: boolean) => {
