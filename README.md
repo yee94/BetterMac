@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/overview.png" alt="BetterMac 总览界面" width="100%" />
+  <img src="assets/screenshots/overview-v2.png" alt="BetterMac 总览界面" width="100%" />
 </p>
 
 ---
