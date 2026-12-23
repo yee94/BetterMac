@@ -3,6 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+    # Documentation-only pushes must not cancel a build saving the shared cache.
+    paths-ignore:
+      - 'README.md'
+      - 'assets/screenshots/**'
   pull_request:
   workflow_dispatch:
 
