@@ -20,6 +20,7 @@ import { GlassSwitch } from "../ui/GlassSwitch";
 import { ModifierPicker } from "../ui/ModifierPicker";
 import { PageHeader } from "../ui/PageHeader";
 import { SettingRow } from "../ui/SettingRow";
+import { WindowPreviewSection } from "../ui/WindowPreviewSection";
 import { WindowShortcutsSection } from "../ui/WindowShortcutsSection";
 
 const TRIGGER_OPTIONS = [
@@ -39,7 +40,7 @@ export function WindowControlPage() {
       {/* Spacious macOS native header */}
       <PageHeader
         title="窗口操控"
-        subtitle="任意位置拖移与缩放、边缘吸附分屏，或用快捷键一键布局窗口。"
+        subtitle="任意位置拖移与缩放、边缘吸附分屏、窗口切换预览与快捷键布局。"
         toggle={{
           checked: w().enabled,
           disabled: !config().masterEnabled,
@@ -199,6 +200,9 @@ export function WindowControlPage() {
 
       {/* Custom global window layout shortcuts */}
       <WindowShortcutsSection moduleDisabled={moduleDisabled()} />
+
+      {/* Window switcher & Dock hover preview */}
+      <WindowPreviewSection moduleDisabled={moduleDisabled()} />
 
       {/* Behavior & polish */}
       <GlassCard icon="sparkles" title="交互体验与保护">

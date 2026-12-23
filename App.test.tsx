@@ -1,9 +1,10 @@
 import { expect, open, test } from "nsh/test";
 
-function makeStatus(authorized: boolean) {
+function makeStatus(authorized: boolean, screenCaptureGranted = false) {
   return JSON.stringify({
     accessibilityTrusted: authorized,
     inputMonitoringGranted: authorized,
+    screenCaptureGranted,
     tapRunning: authorized,
     masterEnabled: true,
     windowActive: authorized,
@@ -36,8 +37,8 @@ const MOCK_APPS = JSON.stringify([
   { name: "Xcode", bundleId: "com.apple.dt.Xcode" },
 ]);
 
-function mockModules(authorized = true) {
-  const statusJson = makeStatus(authorized);
+function mockModules(authorized = true, screenCaptureGranted = false) {
+  const statusJson = makeStatus(authorized, screenCaptureGranted);
   return {
     "bettermac-native": {
       "BetterMacEngine.defaultConfigJson": "{}",
@@ -50,6 +51,7 @@ function mockModules(authorized = true) {
       "BetterMacEngine.requestAccessibility": authorized,
       "BetterMacEngine.openAccessibilitySettings": null,
       "BetterMacEngine.requestInputMonitoring": authorized,
+      "BetterMacEngine.requestScreenCapture": null,
       "BetterMacEngine.openInputMonitoringSettings": null,
       "BetterMacEngine.getSystemDragGesture": false,
       "BetterMacEngine.setSystemDragGesture": true,
@@ -189,6 +191,46 @@ test("never displays active status before Accessibility permission is granted", 
   await app.press("快捷启动");
   await app.waitFor("访达与目录");
   expect(app.shows("已生效")).toBe(false);
+});
+
+// The headless driver cannot toggle AppKit's NSSwitch. Start from persisted
+// settings so these cases also exercise migration of pre-switcher preferences.
+function previewSettings(window: Record<string, boolean>, granted = false) {
+  return open("./App.tsx", {
+    platform: "linux", modules: mockModules(true, granted), width: 1060, height: 3000,
+    storage: { "bettermac.config.v1": JSON.stringify({ window }) },
+  });
+}
+
+test("previous window settings keep the system switcher and do not prompt for capture", async () => {
+  const app = await previewSettings({ snapEnabled: false });
+  await app.press("窗口操控");
+  await app.waitFor("窗口切换与预览");
+  await app.waitFor("⌘ Tab 切换全部窗口 · ⌘ ` 仅切换当前应用的窗口");
+  const saved = JSON.parse(app.storage()["bettermac.config.v1"]).window;
+  expect(saved.snapEnabled).toBe(false);
+  expect(saved.switcherEnabled).toBe(false);
+  expect(saved.dockPreviewEnabled).toBe(false);
+  expect(app.shows("授权屏幕录制")).toBe(false);
+});
+
+test("Dock previews alone offer optional thumbnail access", async () => {
+  const app = await previewSettings({ dockPreviewEnabled: true });
+  await app.press("窗口操控");
+  await app.waitFor("程序坞悬停预览");
+  await app.waitFor("授权屏幕录制");
+  await app.press("授权屏幕录制");
+  expect(app.shows("默认显示图标和标题，授权后可查看窗口缩略图。")).toBe(true);
+});
+
+test("thumbnail permission is not requested again and switcher keys are reserved only when enabled", async () => {
+  const app = await previewSettings({ switcherEnabled: true }, true);
+  await app.press("窗口操控");
+  expect(app.shows("授权屏幕录制")).toBe(false);
+  await app.press("新增快捷键");
+  await app.press("录入窗口快捷键");
+  await app.keyboard.press("meta+`");
+  await app.waitFor("⌘` 已用于「窗口切换」，请换一个组合键");
 });
 
 test("manages custom window layout shortcuts with compact list and inline grid editor", async () => {

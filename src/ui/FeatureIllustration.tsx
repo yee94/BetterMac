@@ -10,6 +10,7 @@ export type IllustrationName =
   | "window-drag"
   | "window-snap"
   | "window-resize"
+  | "window-preview"
   | "window-polish"
   | "mouse-scroll"
   | "mouse-pointer"
@@ -25,6 +26,10 @@ export interface IllustrationState {
   moveEnabled?: boolean;
   snapEnabled?: boolean;
   resizeEnabled?: boolean;
+  switcherEnabled?: boolean;
+  dockPreviewEnabled?: boolean;
+  screenCaptureGranted?: boolean;
+  disabled?: boolean;
   moveModifiers?: { ctrl: boolean; cmd: boolean; opt: boolean; shift: boolean };
   resizeModifiers?: { ctrl: boolean; cmd: boolean; opt: boolean; shift: boolean };
   focusOnAction?: boolean;
@@ -188,6 +193,17 @@ function vectorKeyGlyph(symbol: string, cx: number, cy: number, size: number, co
     const y0 = cy - 0.5 * s;
     const y1 = cy + 2.1 * s;
     return `<path d="M${(cx - dx).toFixed(1)} ${y0.toFixed(1)} V${y1.toFixed(1)} H${(cx + dx).toFixed(1)} V${y0.toFixed(1)}" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }
+  if (symbol === "⇥") {
+    const xL = cx - 4.4 * s;
+    const xTip = cx + 1.8 * s;
+    const xBar = cx + 4.3 * s;
+    const arr = 2.35 * s;
+    const barH = 3.0 * s;
+    return `<path d="M${xL.toFixed(1)} ${cy.toFixed(1)} H${xTip.toFixed(1)} M${(xTip - arr).toFixed(1)} ${(cy - arr).toFixed(1)} L${xTip.toFixed(1)} ${cy.toFixed(1)} L${(xTip - arr).toFixed(1)} ${(cy + arr).toFixed(1)} M${xBar.toFixed(1)} ${(cy - barH).toFixed(1)} V${(cy + barH).toFixed(1)}" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }
+  if (symbol === "`") {
+    return `<path d="M${(cx - 1.6 * s).toFixed(1)} ${(cy - 2.1 * s).toFixed(1)} L${(cx + 1.5 * s).toFixed(1)} ${(cy + 1.4 * s).toFixed(1)}" stroke="${color}" stroke-width="${Math.max(1.25, 1.5 * s).toFixed(2)}" stroke-linecap="round"/>`;
   }
   return null;
 }
@@ -585,6 +601,8 @@ function stateCacheKey(name: IllustrationName, dark: boolean, s: IllustrationSta
       return `${name}:${d}`;
     case "window-resize":
       return `${name}:${d}:${r}:${s.triggerMode ?? "drag"}:${s.resizeEnabled === false ? 0 : 1}:${modsKey(s.resizeModifiers)}`;
+    case "window-preview":
+      return `${name}:${d}:${s.switcherEnabled ? 1 : 0}:${s.dockPreviewEnabled ? 1 : 0}:${s.screenCaptureGranted ? 1 : 0}:${s.disabled ? 1 : 0}`;
     case "window-polish":
       return `${name}:${d}:${r}:${s.disableEnhancedUi === false ? 0 : 1}:${s.escToCancel === false ? 0 : 1}`;
     case "mouse-scroll": {
@@ -851,6 +869,131 @@ function buildArt(name: IllustrationName, dark: boolean, s: IllustrationState): 
           ${triggerBadge}
           <line x1="218" y1="18" x2="218" y2="94" stroke="${p.lineSoft}" stroke-width="1"/>
           ${stageInterior}`,
+        ),
+      };
+    }
+
+    case "window-preview": {
+      const w = 640;
+      const h = 112;
+      const disabled = Boolean(s.disabled);
+      const switcherOn = Boolean(s.switcherEnabled) && !disabled;
+      const dockOn = Boolean(s.dockPreviewEnabled) && !disabled;
+      const anyOn = switcherOn || dockOn;
+      // Preview full thumbnail geometry before enabling or once Screen Recording is granted;
+      // truthfully reflect icon + title fallback when enabled without Screen Recording.
+      const showThumbnails = Boolean(s.screenCaptureGranted) || !anyOn;
+
+      const leftOpacity = disabled ? 0.42 : switcherOn || !anyOn ? 1 : 0.52;
+      const rightOpacity = disabled ? 0.42 : dockOn || !anyOn ? 1 : 0.52;
+      const dockPanelStroke = dockOn ? p.line : p.lineSoft;
+
+      const miniAppGlyph = (cx: number, cy: number, variant: 0 | 1 | 2, color: string) => {
+        if (variant === 0) {
+          return `<rect x="${(cx - 2.6).toFixed(1)}" y="${(cy - 2.6).toFixed(1)}" width="5.2" height="5.2" rx="1.4" stroke="${color}" stroke-width="1"/>`;
+        }
+        if (variant === 1) {
+          return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="2.7" stroke="${color}" stroke-width="1"/>`;
+        }
+        return `<path d="M${cx.toFixed(1)} ${(cy - 2.9).toFixed(1)} L${(cx + 2.9).toFixed(1)} ${cy.toFixed(1)} L${cx.toFixed(1)} ${(cy + 2.9).toFixed(1)} L${(cx - 2.9).toFixed(1)} ${cy.toFixed(1)} Z" stroke="${color}" stroke-width="1" stroke-linejoin="round"/>`;
+      };
+
+      const renderMiniCard = (
+        x: number,
+        y: number,
+        cw: number,
+        ch: number,
+        variant: 0 | 1 | 2,
+        subtleHighlight: boolean,
+      ) => {
+        const stroke = subtleHighlight ? p.line : p.lineSoft;
+        const fill = subtleHighlight ? p.fill : p.fillMuted;
+        if (!showThumbnails) {
+          const cx = x + cw / 2;
+          const iconY = y + ch * 0.42;
+          return `<rect x="${(cx - 6.5).toFixed(1)}" y="${(iconY - 6.5).toFixed(1)}" width="13" height="13" rx="3.6" fill="${p.fill}" stroke="${p.line}" stroke-width="0.95"/>
+            ${miniAppGlyph(cx, iconY, variant, p.inkSoft)}
+            <rect x="${(cx - 15).toFixed(1)}" y="${(y + ch - 8.5).toFixed(1)}" width="30" height="2.4" rx="1.2" fill="${p.line}"/>`;
+        }
+        const barH = Math.min(10.5, ch * 0.27);
+        const bodyY = y + barH;
+        const bodyH = ch - barH;
+        let inner = "";
+        if (variant === 0) {
+          const sbW = Math.round(cw * 0.28);
+          inner = `<line x1="${x + sbW}" y1="${bodyY}" x2="${x + sbW}" y2="${y + ch}" stroke="${p.lineSoft}" stroke-width="0.9"/>
+            <rect x="${x + 5}" y="${bodyY + 5}" width="${sbW - 10}" height="2.2" rx="1.1" fill="${p.lineSoft}"/>
+            <rect x="${x + 5}" y="${bodyY + 10.5}" width="${Math.max(8, sbW - 13)}" height="2.2" rx="1.1" fill="${p.lineSoft}"/>
+            <rect x="${x + sbW + 6}" y="${bodyY + 5}" width="${Math.round((cw - sbW) * 0.48)}" height="2.6" rx="1.3" fill="${p.line}"/>
+            <rect x="${x + sbW + 6}" y="${bodyY + 11.5}" width="${Math.round((cw - sbW) * 0.68)}" height="2.2" rx="1.1" fill="${p.lineSoft}"/>
+            <rect x="${x + sbW + 6}" y="${bodyY + 17}" width="${Math.round((cw - sbW) * 0.54)}" height="2.2" rx="1.1" fill="${p.lineSoft}"/>`;
+        } else if (variant === 1) {
+          const midX = x + Math.round(cw * 0.5);
+          inner = `<line x1="${midX}" y1="${bodyY + 2}" x2="${midX}" y2="${y + ch - 3}" stroke="${p.lineSoft}" stroke-width="0.9"/>
+            <rect x="${x + 6}" y="${bodyY + 5}" width="${Math.round(cw * 0.28)}" height="2.2" rx="1.1" fill="${p.line}"/>
+            <rect x="${x + 10}" y="${bodyY + 10.5}" width="${Math.round(cw * 0.24)}" height="2.2" rx="1.1" fill="${p.lineSoft}"/>
+            <rect x="${x + 6}" y="${bodyY + 16}" width="${Math.round(cw * 0.30)}" height="2.2" rx="1.1" fill="${p.lineSoft}"/>
+            <rect x="${midX + 6}" y="${bodyY + 5}" width="${Math.round(cw * 0.30)}" height="${Math.max(8, bodyH - 12)}" rx="2.5" fill="${p.fill}" stroke="${p.lineSoft}" stroke-width="0.9"/>`;
+        } else {
+          const pad = 6;
+          const colW = Math.round((cw - pad * 3) / 2);
+          const blockH = Math.max(8, bodyH - 12);
+          inner = `<rect x="${x + pad}" y="${bodyY + 5}" width="${colW}" height="${blockH}" rx="2.5" fill="${p.fill}" stroke="${p.lineSoft}" stroke-width="0.9"/>
+            <rect x="${x + pad * 2 + colW}" y="${bodyY + 5}" width="${colW}" height="${blockH}" rx="2.5" fill="${p.fill}" stroke="${p.lineSoft}" stroke-width="0.9"/>`;
+        }
+        return `<rect x="${x}" y="${y}" width="${cw}" height="${ch}" rx="6.5" fill="${fill}" stroke="${stroke}" stroke-width="1.05"/>
+          <line x1="${x}" y1="${bodyY}" x2="${x + cw}" y2="${bodyY}" stroke="${p.lineSoft}" stroke-width="0.9"/>
+          <circle cx="${x + 6.5}" cy="${y + barH / 2}" r="1.45" fill="${p.inkSoft}" opacity="0.72"/>
+          <rect x="${x + 11.5}" y="${(y + barH / 2 - 1.1).toFixed(1)}" width="${Math.round(cw * 0.34)}" height="2.2" rx="1.1" fill="${p.line}"/>
+          ${inner}`;
+      };
+
+      const dockIconGlyphs = [
+        `<rect x="431.5" y="81.5" width="9" height="9" rx="2" stroke="${p.inkSoft}" stroke-width="1.05"/>`,
+        `<circle cx="466" cy="86" r="4.3" stroke="${p.inkSoft}" stroke-width="1.05"/>`,
+        `<rect x="491.5" y="81.5" width="9" height="9" rx="2.2" stroke="${dockOn ? p.ink : p.inkSoft}" stroke-width="1.15"/><line x1="491.5" y1="84.8" x2="500.5" y2="84.8" stroke="${dockOn ? p.ink : p.inkSoft}" stroke-width="0.9"/>`,
+        `<path d="M522 83 L525.5 86 L522 89 M527.5 89 H530.5" stroke="${p.inkSoft}" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"/>`,
+        `<path d="M551.5 84 H560.5 M551.5 88 H558" stroke="${p.inkSoft}" stroke-width="1.05" stroke-linecap="round"/>`,
+      ];
+      const dockIconXs = [427, 457, 487, 517, 547];
+      const dockIconsSvg = dockIconXs
+        .map((ix, idx) => {
+          const isHovered = idx === 2;
+          const stroke = isHovered ? (dockOn ? p.ink : p.line) : p.lineSoft;
+          const fill = isHovered ? p.fill : p.fillMuted;
+          const dot =
+            idx === 1 || idx === 2 || idx === 3
+              ? `<circle cx="${ix + 9}" cy="97.8" r="${isHovered ? 1.45 : 1.1}" fill="${isHovered && dockOn ? p.ink : p.inkSoft}" opacity="${isHovered ? 0.9 : 0.55}"/>`
+              : "";
+          return `<rect x="${ix}" y="77" width="18" height="18" rx="4.6" fill="${fill}" stroke="${stroke}" stroke-width="${isHovered ? 1.15 : 1}"/>${dockIconGlyphs[idx]}${dot}`;
+        })
+        .join("");
+
+      return {
+        w,
+        h,
+        uri: svgDoc(
+          w,
+          h,
+          `<!-- Left: Keyboard Window Switcher (Cmd+Tab all windows / Cmd+Grave same app) -->
+          <g opacity="${leftOpacity}">
+            ${flatKeycap(p, 62, 11, 21, 19, "⌘", { active: false, radius: 5.2, fontSize: 10 })}
+            ${flatKeycap(p, 86, 11, 24, 19, "⇥", { active: false, radius: 5.2, fontSize: 10 })}
+            <line x1="174" y1="15" x2="174" y2="26" stroke="${p.lineSoft}" stroke-width="1"/>
+            ${flatKeycap(p, 188, 11, 21, 19, "⌘", { active: false, radius: 5.2, fontSize: 10 })}
+            ${flatKeycap(p, 212, 11, 21, 19, "`", { active: false, radius: 5.2, fontSize: 10 })}
+            ${renderMiniCard(34, 47, 88, 44, 0, false)}
+            ${renderMiniCard(130, 47, 88, 44, 1, !switcherOn)}
+            ${renderMiniCard(226, 47, 88, 44, 2, false)}
+          </g>
+          <line x1="356" y1="14" x2="356" y2="98" stroke="${p.lineSoft}" stroke-width="1"/>
+          <!-- Right: Dock Hover Window Thumbnail Preview -->
+          <g opacity="${rightOpacity}">
+            ${renderMiniCard(398, 17, 94, 36, 1, !dockOn)}
+            ${renderMiniCard(500, 17, 94, 36, 0, false)}
+            <rect x="402" y="72" width="188" height="28" rx="9.5" fill="${p.fillMuted}" stroke="${dockPanelStroke}" stroke-width="1.1"/>
+            ${dockIconsSvg}
+          </g>`,
         ),
       };
     }
@@ -1317,6 +1460,7 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
     }
     if (name === "window-drag") return 1150;
     if (name === "window-snap") return 900;
+    if (name === "window-preview") return 1150;
     if (name === "window-polish") return 1050;
     if (name === "mouse-pointer") return 720;
     if (name === "launcher-tap-hold-timeline") return 1150;
@@ -1327,6 +1471,12 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
 
   effect(() => {
     if (!settingsWindowAnimating() || props.name === "window-resize") return;
+    if (
+      props.name === "window-preview" &&
+      (st().disabled || (!st().switcherEnabled && !st().dockPreviewEnabled))
+    ) {
+      return;
+    }
     const ms = stepIntervalMs();
     const id = setInterval(() => {
       tick.set((untracked(tick) + 1) % 60);
@@ -1542,6 +1692,97 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
                   left: ((handle() % 3) * 130 - 5) * s(), top: (Math.floor(handle() / 3) * 48 - 5) * s(),
                   backgroundColor: accent(), borderRadius: 999,
                 }} />
+              </View>
+            );
+          }}
+        </If>
+
+        {/* 2b. window-preview: focus marks under the current windows */}
+        <If when={props.name === "window-preview"}>
+          {() => {
+            const s = () => stage().scale;
+            const disabled = () => Boolean(st().disabled);
+            const switcherOn = () => Boolean(st().switcherEnabled) && !disabled();
+            const dockOn = () => Boolean(st().dockPreviewEnabled) && !disabled();
+            const anyOn = () => switcherOn() || dockOn();
+            const step = () => tick() % 3;
+            const sameAppPhase = () => tick() % 6 >= 3;
+            const switcherX = () => (switcherOn() ? [34, 130, 226][step()] : 130) * s();
+            const dockCardX = () => (dockOn() ? (tick() % 2 === 0 ? 398 : 500) : 398) * s();
+            const leftOpacity = () => (disabled() ? 0.42 : switcherOn() || !anyOn() ? 1 : 0.52);
+            const rightOpacity = () => (disabled() ? 0.42 : dockOn() || !anyOn() ? 1 : 0.52);
+            const allChordActive = () => switcherOn() && !sameAppPhase();
+            const sameChordActive = () => switcherOn() && sameAppPhase();
+
+            return (
+              <View style={{ pointerEvents: "none", position: "absolute", left: 0, top: 0, width: "100%", height: "100%" }}>
+                {/* Left chord captions rendered with native font clarity */}
+                <Text
+                  style={{
+                    position: "absolute",
+                    left: 116 * s(),
+                    top: 14 * s(),
+                    fontSize: 10.5 * s(),
+                    fontWeight: allChordActive() ? "600" : "500",
+                    color: allChordActive() ? pal().ink : pal().inkSoft,
+                    opacity: leftOpacity(),
+                    transitionProperty: "opacity",
+                    transitionDuration: 260,
+                  }}
+                >
+                  全部窗口
+                </Text>
+                <Text
+                  style={{
+                    position: "absolute",
+                    left: 239 * s(),
+                    top: 14 * s(),
+                    fontSize: 10.5 * s(),
+                    fontWeight: sameChordActive() ? "600" : "500",
+                    color: sameChordActive() ? pal().ink : pal().inkSoft,
+                    opacity: leftOpacity(),
+                    transitionProperty: "opacity",
+                    transitionDuration: 260,
+                  }}
+                >
+                  同一应用
+                </Text>
+
+                <If when={switcherOn()}>
+                  <View
+                    style={{
+                      position: "absolute",
+                      left: 35 * s(),
+                      top: 95 * s(),
+                      width: 18 * s(),
+                      height: 2 * s(),
+                      borderRadius: s(),
+                      backgroundColor: pal().ink,
+                      transform: [{ translateX: switcherX() }],
+                      transitionProperty: "transform",
+                      transitionDuration: 420,
+                      transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+                    }}
+                  />
+                </If>
+
+                <If when={dockOn()}>
+                  <View
+                    style={{
+                      position: "absolute",
+                      left: 38 * s(),
+                      top: 57 * s(),
+                      width: 18 * s(),
+                      height: 2 * s(),
+                      borderRadius: s(),
+                      backgroundColor: pal().ink,
+                      transform: [{ translateX: dockCardX() }],
+                      transitionProperty: "transform",
+                      transitionDuration: 420,
+                      transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+                    }}
+                  />
+                </If>
               </View>
             );
           }}

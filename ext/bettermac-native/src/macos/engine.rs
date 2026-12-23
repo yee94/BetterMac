@@ -25,6 +25,7 @@ use crate::macos::accessibility::{self, AxWindow};
 use crate::macos::actions::{execute_launcher_binding, perform_button_action, post_single_key};
 use crate::macos::ffi::*;
 use crate::macos::pointer::PointerController;
+use crate::macos::preview::PreviewInput;
 use crate::macos::right_gesture::{Outcome, RightGesture};
 use crate::macos::window_shortcuts::dispatch_window_shortcut;
 use crate::smooth::{SmoothScrollState, quantize_nonzero_pixel, transform_scroll_deltas};
@@ -314,6 +315,7 @@ pub struct BetterMacRuntime {
     tap_port_addr: AtomicUsize,
     run_loop_addr: AtomicUsize,
     pointer: PointerController,
+    preview: PreviewInput,
     window_queue: WindowFrameQueue<AxWindow>,
     smooth_state: Mutex<SmoothScrollState>,
     smooth_wake: Condvar,
@@ -358,6 +360,7 @@ impl BetterMacRuntime {
                     tap_port_addr: AtomicUsize::new(0),
                     run_loop_addr: AtomicUsize::new(0),
                     pointer: PointerController::default(),
+                    preview: PreviewInput::default(),
                     window_queue: WindowFrameQueue::default(),
                     smooth_state: Mutex::new(SmoothScrollState::default()),
                     smooth_wake: Condvar::new(),
@@ -490,6 +493,15 @@ impl BetterMacRuntime {
         let (leader_changed, window_changed) = if let Ok(mut guard) = self.config.write() {
             let changed = guard.launcher.leader_key != new_leader;
             let window_changed = guard.window != cfg.window;
+            if self.tap_running.load(Ordering::Acquire)
+                && (guard.master_enabled != cfg.master_enabled
+                    || guard.window.enabled != cfg.window.enabled
+                    || guard.window.switcher_enabled != cfg.window.switcher_enabled
+                    || guard.window.dock_preview_enabled != cfg.window.dock_preview_enabled
+                    || guard.window.excluded_apps != cfg.window.excluded_apps)
+            {
+                self.preview.configure(&cfg.window, window_enabled);
+            }
             *guard = Arc::new(cfg);
             (changed, window_changed)
         } else {
@@ -596,6 +608,8 @@ impl BetterMacRuntime {
     }
 
     pub fn stop_tap(&self) {
+        self.preview.configure(&self.config_snapshot().window, false);
+        self.preview.reset();
         let rl_addr = self.run_loop_addr.swap(0, Ordering::SeqCst);
         if rl_addr != 0 {
             unsafe { CFRunLoopStop(rl_addr as CFRunLoopRef) };
@@ -657,6 +671,8 @@ impl BetterMacRuntime {
         EngineStatus {
             accessibility_trusted: trusted,
             input_monitoring_granted: input_monitoring,
+            screen_capture_granted: (cfg.window.switcher_enabled || cfg.window.dock_preview_enabled)
+                && unsafe { CGPreflightScreenCaptureAccess() },
             tap_running: live_tap,
             master_enabled: cfg.master_enabled,
             window_active,
@@ -715,6 +731,9 @@ impl BetterMacRuntime {
     /// Pause global window shortcut interception while the settings UI records a hotkey.
     pub fn set_shortcut_recording(&self, recording: bool) {
         self.shortcut_recording.store(recording, Ordering::Release);
+        if recording {
+            self.preview.cancel();
+        }
     }
 
     /// Trigger a binding directly (used by "Test / Launch" button in UI).
@@ -899,6 +918,8 @@ impl BetterMacRuntime {
 
             // Only mark `tap_running = true` AFTER the tap port is created and enabled.
             self.tap_running.store(true, Ordering::SeqCst);
+            let cfg = self.config_snapshot();
+            self.preview.configure(&cfg.window, cfg.master_enabled && cfg.window.enabled);
             self.tap_starting.store(false, Ordering::SeqCst);
             let _ = ready_tx.send(true);
 
@@ -919,6 +940,7 @@ impl BetterMacRuntime {
     fn handle_event(&self, proxy: CGEventTapProxy, event_type: CGEventType, event: CGEventRef) -> CGEventRef {
         if event_type == kCGEventTapDisabledByTimeout || event_type == kCGEventTapDisabledByUserInput
         {
+            self.preview.reset();
             if let Ok(mut local) = self.tap_state.lock() {
                 self.end_window_session(&mut local);
                 local.snap.cancel();
@@ -948,11 +970,43 @@ impl BetterMacRuntime {
             return event;
         }
 
+        if cfg.window.enabled {
+            match event_type {
+                kCGEventFlagsChanged if cfg.window.switcher_enabled => {
+                    self.preview.flags_changed(event);
+                }
+                kCGEventMouseMoved if cfg.window.dock_preview_enabled => self.preview.pointer(event_type, event),
+                kCGEventLeftMouseUp if cfg.window.switcher_enabled => self.preview.pointer(event_type, event),
+                kCGEventLeftMouseDown | kCGEventRightMouseDown
+                    if cfg.window.switcher_enabled || cfg.window.dock_preview_enabled => {
+                        self.preview.pointer(event_type, event);
+                    }
+                _ => {}
+            }
+        }
+
         // Route by event class so unrelated engines never execute syscalls or acquire locks:
         match event_type {
             // Keyboard hot path: guaranteed sub-microsecond pass-through for normal typing.
             kCGEventKeyDown | kCGEventKeyUp => {
                 if cfg.window.enabled {
+                    if self.preview.handle_key(
+                        event_type,
+                        event,
+                        &cfg.window,
+                        self.shortcut_recording.load(Ordering::Acquire),
+                    ) {
+                        // Right Command may also be a launcher leader. Do not open a
+                        // second HUD while it is held to cycle windows.
+                        if event_type == kCGEventKeyDown && self.launcher_leader_held.load(Ordering::Acquire) {
+                            let effects = self.launcher_state.lock()
+                                .map(|mut sm| sm.reset()).unwrap_or_default();
+                            self.launcher_leader_held.store(false, Ordering::Release);
+                            self.launcher_swallowed_count.store(0, Ordering::Release);
+                            self.apply_launcher_effects(effects, cfg.launcher.already_front_action);
+                        }
+                        return ptr::null_mut();
+                    }
                     if self.handle_window_shortcut_event(&cfg, event_type, event) {
                         return ptr::null_mut();
                     }

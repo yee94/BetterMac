@@ -40,6 +40,8 @@ export interface WindowShortcut {
 export interface WindowConfig {
   enabled: boolean;
   snapEnabled: boolean;
+  switcherEnabled: boolean;
+  dockPreviewEnabled: boolean;
   shortcutsEnabled: boolean;
   shortcuts: WindowShortcut[];
   moveEnabled: boolean;
@@ -129,6 +131,7 @@ export interface EngineConfig {
 export interface EngineStatus {
   accessibilityTrusted: boolean;
   inputMonitoringGranted: boolean;
+  screenCaptureGranted: boolean;
   tapRunning: boolean;
   masterEnabled: boolean;
   windowActive: boolean;
@@ -338,6 +341,8 @@ export const DEFAULT_CONFIG: EngineConfig = {
   window: {
     enabled: true,
     snapEnabled: true,
+    switcherEnabled: false,
+    dockPreviewEnabled: false,
     shortcutsEnabled: true,
     shortcuts: cloneWindowShortcuts(DEFAULT_WINDOW_SHORTCUTS),
     moveEnabled: true,
@@ -392,6 +397,7 @@ export const DEFAULT_CONFIG: EngineConfig = {
 export const INITIAL_STATUS: EngineStatus = {
   accessibilityTrusted: false,
   inputMonitoringGranted: false,
+  screenCaptureGranted: false,
   tapRunning: false,
   masterEnabled: true,
   windowActive: false,
@@ -444,6 +450,7 @@ function normalizeStatus(raw: Partial<EngineStatus> | null, fallback: EngineStat
   return {
     accessibilityTrusted,
     inputMonitoringGranted,
+    screenCaptureGranted: raw.screenCaptureGranted === true,
     tapRunning,
     masterEnabled,
     windowActive: ready && Boolean(raw.windowActive),
@@ -546,6 +553,8 @@ function mergeConfig(raw: Partial<EngineConfig> | null): EngineConfig {
     window: {
       ...DEFAULT_CONFIG.window,
       ...windowPrefs,
+      switcherEnabled: windowPrefs.switcherEnabled === true,
+      dockPreviewEnabled: windowPrefs.dockPreviewEnabled === true,
       shortcutsEnabled: raw.window?.shortcutsEnabled ?? DEFAULT_CONFIG.window.shortcutsEnabled,
       shortcuts: Array.isArray(raw.window?.shortcuts)
         ? cloneWindowShortcuts(raw.window.shortcuts)
@@ -650,6 +659,7 @@ function statusEqual(a: EngineStatus, b: EngineStatus): boolean {
   return (
     a.accessibilityTrusted === b.accessibilityTrusted &&
     a.inputMonitoringGranted === b.inputMonitoringGranted &&
+    a.screenCaptureGranted === b.screenCaptureGranted &&
     a.tapRunning === b.tapRunning &&
     a.masterEnabled === b.masterEnabled &&
     a.windowActive === b.windowActive &&
@@ -1087,6 +1097,15 @@ export function requestInputMonitoringPermission(): void {
     refreshStatus();
   } catch (err) {
     console.warn("BetterMac requestInputMonitoring failed:", err);
+  }
+}
+
+export function requestScreenCapturePermission(): void {
+  try {
+    BetterMacEngine.requestScreenCapture();
+    refreshStatus();
+  } catch (err) {
+    console.warn("BetterMac requestScreenCapture failed:", err);
   }
 }
 

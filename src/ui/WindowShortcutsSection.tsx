@@ -597,10 +597,15 @@ export function WindowShortcutsSection(props: { moduleDisabled: boolean }) {
     }
   };
 
+  const reservedForSwitcher = (mods: ModifierMask, key: string) =>
+    config().window.switcherEnabled && mods.cmd && !mods.ctrl && !mods.opt &&
+    (key === "Tab" || key === "Grave");
+
   const conflictingShortcut = () => {
     const key = draftKey();
     const mods = draftModifiers();
     if (!key) return undefined;
+    if (reservedForSwitcher(mods, key)) return { label: "窗口切换" };
     return shortcuts().find(
       (s) => s.id !== editingId() && shortcutChordEqual(s, { modifiers: mods, key }),
     );
@@ -882,6 +887,9 @@ export function WindowShortcutsSection(props: { moduleDisabled: boolean }) {
                   </View>
 
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                    <If when={item().enabled && reservedForSwitcher(item().modifiers, item().key)}>
+                      <Text style={{ fontSize: 12, color: pal().warning }}>窗口切换占用</Text>
+                    </If>
                     <View
                       style={{
                         paddingHorizontal: 9,

@@ -6,6 +6,9 @@ publish = false
 
 [workspace]
 
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
+
 [dependencies]
 nsh-core = "0.9.0"
 nsh-base = { version = "0.9.0", default-features = false }

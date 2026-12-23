@@ -168,6 +168,12 @@ impl BetterMacEngine {
         macos::accessibility::open_input_monitoring_settings();
     }
 
+    /// Only called when the user explicitly requests window thumbnails.
+    pub fn request_screen_capture() {
+        #[cfg(target_os = "macos")]
+        macos::accessibility::request_screen_capture();
+    }
+
     /// Batch resolve real macOS app / folder / command / browser icons as 64×64 PNG data URIs.
     /// Input JSON: `Array<{ cacheKey, actionType, target }>`
     /// Output JSON: `Record<string, string>` (`cacheKey -> "data:image/png;base64,..."`)
@@ -277,6 +283,7 @@ fn apply_config_impl(cfg: EngineConfig) -> EngineStatus {
         EngineStatus {
             accessibility_trusted: false,
             input_monitoring_granted: false,
+            screen_capture_granted: false,
             tap_running: false,
             master_enabled: cfg.master_enabled,
             window_active: false,
@@ -304,6 +311,7 @@ fn get_status_impl() -> EngineStatus {
         EngineStatus {
             accessibility_trusted: false,
             input_monitoring_granted: false,
+            screen_capture_granted: false,
             tap_running: false,
             master_enabled: false,
             window_active: false,

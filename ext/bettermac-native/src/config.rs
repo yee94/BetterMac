@@ -120,6 +120,10 @@ pub struct WindowConfig {
     pub enabled: bool,
     #[serde(default = "snap_default")]
     pub snap_enabled: bool,
+    #[serde(default)]
+    pub switcher_enabled: bool,
+    #[serde(default)]
+    pub dock_preview_enabled: bool,
     #[serde(default = "window_shortcuts_enabled_default")]
     pub shortcuts_enabled: bool,
     #[serde(default = "default_window_shortcuts")]
@@ -238,6 +242,8 @@ impl Default for WindowConfig {
         Self {
             enabled: true,
             snap_enabled: snap_default(),
+            switcher_enabled: false,
+            dock_preview_enabled: false,
             shortcuts_enabled: window_shortcuts_enabled_default(),
             shortcuts: default_window_shortcuts(),
             move_enabled: true,
@@ -570,6 +576,8 @@ pub struct EngineStatus {
     pub accessibility_trusted: bool,
     #[serde(default)]
     pub input_monitoring_granted: bool,
+    #[serde(default)]
+    pub screen_capture_granted: bool,
     pub tap_running: bool,
     pub master_enabled: bool,
     pub window_active: bool,
@@ -687,6 +695,18 @@ mod tests {
         assert!(window.shortcuts_enabled);
         assert_eq!(window.shortcuts.len(), default_window_shortcuts().len());
         assert!(!window.snap_enabled);
+    }
+
+    #[test]
+    fn upgrading_never_takes_over_command_tab_or_enables_dock_previews() {
+        let mut saved = serde_json::to_value(WindowConfig::default()).unwrap();
+        let obj = saved.as_object_mut().unwrap();
+        obj.remove("switcherEnabled");
+        obj.remove("dockPreviewEnabled");
+        saved["excludedApps"] = serde_json::json!(["test.app"]);
+        let window: WindowConfig = serde_json::from_value(saved).unwrap();
+        assert!(!window.switcher_enabled && !window.dock_preview_enabled);
+        assert_eq!(window.excluded_apps, ["test.app"]);
     }
 
     #[test]

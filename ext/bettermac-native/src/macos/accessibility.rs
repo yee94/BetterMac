@@ -51,6 +51,14 @@ pub fn request_input_monitoring() -> bool {
     unsafe { CGRequestListenEventAccess() }
 }
 
+pub fn request_screen_capture() {
+    if !unsafe { CGRequestScreenCaptureAccess() } {
+        spawn_open_and_reap(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+        );
+    }
+}
+
 /// Open System Settings directly to Privacy & Security -> Input Monitoring.
 pub fn open_input_monitoring_settings() {
     spawn_open_and_reap(

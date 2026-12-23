@@ -67,6 +67,8 @@ export function OverviewPage() {
         : `${moveKey} 拖移 · ${formatModifiers(w.resizeModifiers).replaceAll(" + ", "")} 缩放`;
     const parts = [base];
     if (w.snapEnabled) parts.push("吸附");
+    if (w.switcherEnabled) parts.push("窗口切换");
+    if (w.dockPreviewEnabled) parts.push("程序坞预览");
     const shortcutCount = w.shortcutsEnabled
       ? w.shortcuts.filter((s) => s.enabled).length
       : 0;
