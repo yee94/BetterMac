@@ -12,6 +12,6 @@
     "check": "node scripts/nsh.mjs check .",
     "test": "node scripts/nsh.mjs test && bash scripts/test-window-preview.sh",
     "build": "node scripts/nsh.mjs build App.tsx --release",
-    "package": "node scripts/nsh.mjs package --target macos"
+    "package": "node scripts/nsh.mjs package --target macos --sign -"
   }
 }
