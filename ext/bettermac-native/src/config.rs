@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Keyboard modifier combination used to trigger window operations.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModifierMask {
     pub ctrl: bool,
@@ -30,6 +30,12 @@ impl ModifierMask {
         if self.is_empty() {
             return false;
         }
+        self.matches_cg_flags_exact(flags)
+    }
+
+    /// Returns true when the pressed CGEventFlags exactly match this modifier mask,
+    /// including when the mask is empty (meaning no modifier keys are held).
+    pub fn matches_cg_flags_exact(&self, flags: u64) -> bool {
         const SHIFT: u64 = 1 << 17;
         const CTRL: u64 = 1 << 18;
         const OPT: u64 = 1 << 19;
@@ -285,6 +291,90 @@ pub enum MouseButtonAction {
     Disabled,
 }
 
+/// Physical mouse button used to initiate a hold-and-drag gesture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MouseGestureButton {
+    Right,
+    Middle,
+    Button4,
+    Button5,
+}
+
+impl MouseGestureButton {
+    /// CoreGraphics button number (Right=1, Middle=2, Button4/Back=3, Button5/Forward=4).
+    pub const fn button_number(self) -> i64 {
+        match self {
+            Self::Right => 1,
+            Self::Middle => 2,
+            Self::Button4 => 3,
+            Self::Button5 => 4,
+        }
+    }
+
+    pub const fn from_button_number(button: i64) -> Option<Self> {
+        match button {
+            1 => Some(Self::Right),
+            2 => Some(Self::Middle),
+            3 => Some(Self::Button4),
+            4 => Some(Self::Button5),
+            _ => None,
+        }
+    }
+}
+
+/// Allowed swipe axes for a mouse drag gesture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GestureAxes {
+    Both,
+    Horizontal,
+    Vertical,
+}
+
+fn default_gesture_axes() -> GestureAxes {
+    GestureAxes::Both
+}
+
+/// A configurable hold-button + mouse-swipe gesture rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MouseDragGesture {
+    pub id: String,
+    pub enabled: bool,
+    pub button: MouseGestureButton,
+    pub modifiers: ModifierMask,
+    #[serde(default = "default_gesture_axes")]
+    pub axes: GestureAxes,
+    #[serde(default)]
+    pub invert_horizontal: bool,
+    #[serde(default)]
+    pub invert_vertical: bool,
+}
+
+pub fn default_mouse_drag_gestures() -> Vec<MouseDragGesture> {
+    vec![
+        MouseDragGesture {
+            id: "gesture-button4".to_owned(),
+            enabled: true,
+            button: MouseGestureButton::Button4,
+            modifiers: ModifierMask::new(false, false, false, false),
+            axes: GestureAxes::Both,
+            invert_horizontal: false,
+            invert_vertical: false,
+        },
+        MouseDragGesture {
+            id: "gesture-ctrl-right".to_owned(),
+            enabled: true,
+            button: MouseGestureButton::Right,
+            modifiers: ModifierMask::new(true, false, false, false),
+            axes: GestureAxes::Both,
+            invert_horizontal: false,
+            invert_vertical: false,
+        },
+    ]
+}
+
 /// Configuration for the native mouse enhancement engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -292,6 +382,8 @@ pub struct MouseConfig {
     pub enabled: bool,
     #[serde(default = "default_control_right_gestures")]
     pub control_right_gestures: bool,
+    #[serde(default)]
+    pub drag_gestures: Option<Vec<MouseDragGesture>>,
     pub reverse_vertical: bool,
     pub reverse_horizontal: bool,
     pub smooth_scroll: bool,
@@ -315,11 +407,36 @@ fn default_control_right_gestures() -> bool {
     true
 }
 
+impl MouseConfig {
+    /// Resolve active drag gesture rules, migrating legacy `control_right_gestures`
+    /// preferences when `drag_gestures` has not yet been persisted.
+    pub fn resolved_drag_gestures(&self) -> Vec<MouseDragGesture> {
+        if let Some(list) = &self.drag_gestures {
+            return list.clone();
+        }
+        let mut defaults = default_mouse_drag_gestures();
+        for g in &mut defaults {
+            if g.id == "gesture-ctrl-right" {
+                g.enabled = self.control_right_gestures;
+            }
+        }
+        defaults
+    }
+
+    pub fn has_enabled_drag_gestures(&self) -> bool {
+        match &self.drag_gestures {
+            Some(list) => list.iter().any(|g| g.enabled),
+            None => true,
+        }
+    }
+}
+
 impl Default for MouseConfig {
     fn default() -> Self {
         Self {
             enabled: true,
             control_right_gestures: default_control_right_gestures(),
+            drag_gestures: Some(default_mouse_drag_gestures()),
             reverse_vertical: true,
             reverse_horizontal: false,
             smooth_scroll: true,
@@ -372,16 +489,6 @@ impl LeaderKeyKind {
     }
 }
 
-/// Behavior when launching an app that is already the frontmost active application.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AlreadyFrontAction {
-    /// Hide the app to jump straight back to the previous app.
-    Hide,
-    /// Keep the app focused without hiding.
-    KeepFocus,
-}
-
 /// Kind of target triggered by a quick-launcher binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -424,7 +531,6 @@ pub struct LauncherConfig {
     pub typing_cooldown_ms: u32,
     pub repeat_space_with_shift: bool,
     pub allow_space_mouse_pan: bool,
-    pub already_front_action: AlreadyFrontAction,
     pub show_hud: bool,
     pub hud_delay_ms: u32,
     pub bindings: Vec<LauncherBinding>,
@@ -442,7 +548,6 @@ impl Default for LauncherConfig {
             typing_cooldown_ms: 240,
             repeat_space_with_shift: true,
             allow_space_mouse_pan: true,
-            already_front_action: AlreadyFrontAction::Hide,
             show_hud: true,
             hud_delay_ms: 220,
             bindings: default_launcher_bindings(),
@@ -624,10 +729,42 @@ mod tests {
     fn existing_mouse_preferences_enable_gestures_without_resetting_other_settings() {
         let mut saved = serde_json::to_value(MouseConfig::default()).unwrap();
         saved.as_object_mut().unwrap().remove("controlRightGestures");
+        saved.as_object_mut().unwrap().remove("dragGestures");
         saved["scrollSpeed"] = serde_json::json!(3.5);
         let mouse: MouseConfig = serde_json::from_value(saved).unwrap();
         assert!(mouse.control_right_gestures);
         assert_eq!(mouse.scroll_speed, 3.5);
+        let gestures = mouse.resolved_drag_gestures();
+        assert!(gestures.iter().any(|g| g.button == MouseGestureButton::Button4 && g.enabled));
+        assert!(gestures.iter().any(|g| g.button == MouseGestureButton::Right && g.modifiers.ctrl && g.enabled));
+    }
+
+    #[test]
+    fn legacy_disabled_control_right_gesture_migrates_disabled_while_keeping_button4() {
+        let mut saved = serde_json::to_value(MouseConfig::default()).unwrap();
+        saved.as_object_mut().unwrap().remove("dragGestures");
+        saved["controlRightGestures"] = serde_json::json!(false);
+        let mouse: MouseConfig = serde_json::from_value(saved).unwrap();
+        let gestures = mouse.resolved_drag_gestures();
+        let ctrl_right = gestures
+            .iter()
+            .find(|g| g.id == "gesture-ctrl-right")
+            .expect("migrated ctrl-right rule");
+        assert!(!ctrl_right.enabled);
+        let btn4 = gestures
+            .iter()
+            .find(|g| g.id == "gesture-button4")
+            .expect("default button4 rule");
+        assert!(btn4.enabled && btn4.modifiers.is_empty());
+    }
+
+    #[test]
+    fn empty_modifier_mask_matches_exact_zero_flags_only() {
+        let empty = ModifierMask::new(false, false, false, false);
+        assert!(!empty.matches_cg_flags(0));
+        assert!(empty.matches_cg_flags_exact(0));
+        assert!(!empty.matches_cg_flags_exact(1_u64 << 18));
+        assert!(!empty.matches_cg_flags_exact(1_u64 << 20));
     }
 
     #[test]
@@ -717,5 +854,14 @@ mod tests {
         assert!(ctrl_cmd.matches_cg_flags(flags_ctrl_cmd));
         assert!(!ctrl_cmd.matches_cg_flags(flags_ctrl_cmd_shift));
         assert!(!ctrl_cmd.matches_cg_flags(1_u64 << 20));
+    }
+
+    #[test]
+    fn legacy_already_front_action_is_ignored_without_resetting_launcher() {
+        let mut saved = serde_json::to_value(EngineConfig::default()).unwrap();
+        saved["launcher"]["alreadyFrontAction"] = serde_json::json!("hide");
+        saved["launcher"]["hudDelayMs"] = serde_json::json!(320);
+        let parsed: EngineConfig = serde_json::from_value(saved).unwrap();
+        assert_eq!(parsed.launcher.hud_delay_ms, 320);
     }
 }

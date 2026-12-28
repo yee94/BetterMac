@@ -58,6 +58,19 @@ export interface WindowConfig {
 
 export type SmoothPreset = "crisp" | "balanced" | "silky" | "custom";
 
+export type MouseGestureButton = "right" | "middle" | "button4" | "button5";
+export type GestureAxes = "both" | "horizontal" | "vertical";
+
+export interface MouseDragGesture {
+  id: string;
+  enabled: boolean;
+  button: MouseGestureButton;
+  modifiers: ModifierMask;
+  axes: GestureAxes;
+  invertHorizontal: boolean;
+  invertVertical: boolean;
+}
+
 export type MouseButtonAction =
   | "default"
   | "back"
@@ -72,6 +85,7 @@ export type MouseButtonAction =
 export interface MouseConfig {
   enabled: boolean;
   controlRightGestures: boolean;
+  dragGestures: MouseDragGesture[];
   reverseVertical: boolean;
   reverseHorizontal: boolean;
   smoothScroll: boolean;
@@ -92,7 +106,6 @@ export interface MouseConfig {
 }
 
 export type LeaderKeyKind = "space" | "capsLock" | "rightOption" | "rightCommand";
-export type AlreadyFrontAction = "hide" | "keepFocus";
 export type LauncherActionType = "app" | "url" | "folder" | "command" | "group";
 
 export interface LauncherBinding {
@@ -114,7 +127,6 @@ export interface LauncherConfig {
   typingCooldownMs: number;
   repeatSpaceWithShift: boolean;
   allowSpaceMousePan: boolean;
-  alreadyFrontAction: AlreadyFrontAction;
   showHud: boolean;
   hudDelayMs: number;
   bindings: LauncherBinding[];
@@ -336,6 +348,44 @@ function cloneWindowShortcuts(list: WindowShortcut[]): WindowShortcut[] {
   }));
 }
 
+export const DEFAULT_MOUSE_DRAG_GESTURES: MouseDragGesture[] = [
+  {
+    id: "gesture-button4",
+    enabled: true,
+    button: "button4",
+    modifiers: { ctrl: false, opt: false, shift: false, cmd: false },
+    axes: "both",
+    invertHorizontal: false,
+    invertVertical: false,
+  },
+  {
+    id: "gesture-ctrl-right",
+    enabled: true,
+    button: "right",
+    modifiers: { ctrl: true, opt: false, shift: false, cmd: false },
+    axes: "both",
+    invertHorizontal: false,
+    invertVertical: false,
+  },
+];
+
+function cloneMouseDragGestures(list: MouseDragGesture[]): MouseDragGesture[] {
+  return list.map((g) => ({
+    id: g.id,
+    enabled: g.enabled ?? true,
+    button: g.button,
+    modifiers: {
+      ctrl: Boolean(g.modifiers?.ctrl),
+      opt: Boolean(g.modifiers?.opt),
+      shift: Boolean(g.modifiers?.shift),
+      cmd: Boolean(g.modifiers?.cmd),
+    },
+    axes: g.axes === "horizontal" || g.axes === "vertical" ? g.axes : "both",
+    invertHorizontal: Boolean(g.invertHorizontal),
+    invertVertical: Boolean(g.invertVertical),
+  }));
+}
+
 export const DEFAULT_CONFIG: EngineConfig = {
   masterEnabled: true,
   window: {
@@ -359,6 +409,7 @@ export const DEFAULT_CONFIG: EngineConfig = {
   mouse: {
     enabled: true,
     controlRightGestures: true,
+    dragGestures: cloneMouseDragGestures(DEFAULT_MOUSE_DRAG_GESTURES),
     reverseVertical: true,
     reverseHorizontal: false,
     smoothScroll: true,
@@ -386,7 +437,6 @@ export const DEFAULT_CONFIG: EngineConfig = {
     typingCooldownMs: 240,
     repeatSpaceWithShift: true,
     allowSpaceMousePan: true,
-    alreadyFrontAction: "hide",
     showHud: true,
     hudDelayMs: 220,
     bindings: cloneBindings(DEFAULT_LAUNCHER_BINDINGS),
@@ -539,12 +589,24 @@ function mergeConfig(raw: Partial<EngineConfig> | null): EngineConfig {
     { ...raw.window };
   delete windowPrefs.resizeMode;
   delete windowPrefs.resizeMouseButton;
+  const launcherPrefs: Partial<LauncherConfig> & { alreadyFrontAction?: string } = {
+    ...raw.launcher,
+  };
+  delete launcherPrefs.alreadyFrontAction;
   const loadedBindings = Array.isArray(raw.launcher?.bindings)
     ? cloneBindings(raw.launcher.bindings)
     : cloneBindings(DEFAULT_LAUNCHER_BINDINGS);
   const bindings = isUnmodifiedLegacyDefaultBindings(loadedBindings)
     ? cloneBindings(DEFAULT_LAUNCHER_BINDINGS)
     : loadedBindings;
+
+  const loadedDragGestures = Array.isArray(raw.mouse?.dragGestures)
+    ? cloneMouseDragGestures(raw.mouse.dragGestures)
+    : cloneMouseDragGestures(DEFAULT_MOUSE_DRAG_GESTURES).map((g) =>
+        g.id === "gesture-ctrl-right"
+          ? { ...g, enabled: raw.mouse?.controlRightGestures ?? true }
+          : g,
+      );
 
   return {
     masterEnabled: raw.masterEnabled ?? DEFAULT_CONFIG.masterEnabled,
@@ -570,11 +632,13 @@ function mergeConfig(raw: Partial<EngineConfig> | null): EngineConfig {
     mouse: {
       ...DEFAULT_CONFIG.mouse,
       ...(raw.mouse ?? {}),
+      controlRightGestures: loadedDragGestures.some((g) => g.enabled),
+      dragGestures: loadedDragGestures,
       excludedApps: Array.isArray(raw.mouse?.excludedApps) ? [...raw.mouse.excludedApps] : [],
     },
     launcher: {
       ...DEFAULT_CONFIG.launcher,
-      ...(raw.launcher ?? {}),
+      ...launcherPrefs,
       typingCooldownMs:
         raw.launcher?.typingCooldownMs === 115
           ? DEFAULT_CONFIG.launcher.typingCooldownMs
@@ -795,6 +859,51 @@ export function updateMouseConfig(patch: Partial<MouseConfig>): void {
     ...prev,
     mouse: { ...prev.mouse, ...patch },
   }));
+}
+
+export function upsertMouseDragGesture(gesture: MouseDragGesture): void {
+  commitConfig((prev) => {
+    const list = prev.mouse.dragGestures;
+    const idx = list.findIndex((g) => g.id === gesture.id);
+    const nextList =
+      idx >= 0 ? list.map((g, i) => (i === idx ? gesture : g)) : [...list, gesture];
+    return {
+      ...prev,
+      mouse: {
+        ...prev.mouse,
+        dragGestures: nextList,
+        controlRightGestures: nextList.some((g) => g.enabled),
+      },
+    };
+  });
+}
+
+export function toggleMouseDragGesture(id: string, enabled: boolean): void {
+  commitConfig((prev) => {
+    const nextList = prev.mouse.dragGestures.map((g) => (g.id === id ? { ...g, enabled } : g));
+    return {
+      ...prev,
+      mouse: {
+        ...prev.mouse,
+        dragGestures: nextList,
+        controlRightGestures: nextList.some((g) => g.enabled),
+      },
+    };
+  });
+}
+
+export function removeMouseDragGesture(id: string): void {
+  commitConfig((prev) => {
+    const nextList = prev.mouse.dragGestures.filter((g) => g.id !== id);
+    return {
+      ...prev,
+      mouse: {
+        ...prev.mouse,
+        dragGestures: nextList,
+        controlRightGestures: nextList.some((g) => g.enabled),
+      },
+    };
+  });
 }
 
 export function updateLauncherConfig(patch: Partial<LauncherConfig>): void {
@@ -1170,13 +1279,57 @@ export function modifiersEqual(a: ModifierMask, b: ModifierMask): boolean {
   return a.ctrl === b.ctrl && a.cmd === b.cmd && a.opt === b.opt && a.shift === b.shift;
 }
 
-export function formatModifiers(mask: ModifierMask): string {
+export function formatModifiers(mask: ModifierMask, emptyLabel = "未设置"): string {
   const parts: string[] = [];
   if (mask.ctrl) parts.push("⌃");
   if (mask.opt) parts.push("⌥");
   if (mask.shift) parts.push("⇧");
   if (mask.cmd) parts.push("⌘");
-  return parts.length > 0 ? parts.join(" + ") : "未设置";
+  return parts.length > 0 ? parts.join(" + ") : emptyLabel;
+}
+
+export function formatMouseGestureButton(button: MouseGestureButton): string {
+  switch (button) {
+    case "button4":
+      return "侧键 4（后退）";
+    case "button5":
+      return "侧键 5（前进）";
+    case "middle":
+      return "中键";
+    case "right":
+      return "右键";
+  }
+}
+
+export function formatMouseGestureTrigger(
+  modifiers: ModifierMask,
+  button: MouseGestureButton,
+): string {
+  const parts: string[] = [];
+  if (modifiers.ctrl) parts.push("⌃");
+  if (modifiers.opt) parts.push("⌥");
+  if (modifiers.shift) parts.push("⇧");
+  if (modifiers.cmd) parts.push("⌘");
+  parts.push(formatMouseGestureButton(button));
+  return parts.join(" + ");
+}
+
+export function formatGestureAxes(axes: GestureAxes): string {
+  switch (axes) {
+    case "both":
+      return "四向滑动";
+    case "horizontal":
+      return "仅左右切桌面";
+    case "vertical":
+      return "仅上下调度中心";
+  }
+}
+
+export function mouseGestureTriggerEqual(
+  a: { modifiers: ModifierMask; button: MouseGestureButton },
+  b: { modifiers: ModifierMask; button: MouseGestureButton },
+): boolean {
+  return a.button === b.button && modifiersEqual(a.modifiers, b.modifiers);
 }
 
 const SHORTCUT_KEY_DISPLAY: Record<string, string> = {

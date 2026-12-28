@@ -361,6 +361,21 @@ mod tests {
             .as_array()
             .expect("window shortcuts array");
         assert!(win_shortcuts.iter().any(|s| s["id"] == "win-left" && s["key"] == "Left"));
+        let drag_gestures = cfg_val["mouse"]["dragGestures"]
+            .as_array()
+            .expect("mouse drag gestures array");
+        assert!(drag_gestures.iter().any(|g| {
+            g["id"] == "gesture-button4"
+                && g["button"] == "button4"
+                && g["enabled"] == true
+                && g["modifiers"]["ctrl"] == false
+        }));
+        assert!(drag_gestures.iter().any(|g| {
+            g["id"] == "gesture-ctrl-right"
+                && g["button"] == "right"
+                && g["enabled"] == true
+                && g["modifiers"]["ctrl"] == true
+        }));
         let bindings = cfg_val["launcher"]["bindings"]
             .as_array()
             .expect("bindings array");

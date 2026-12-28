@@ -82,7 +82,7 @@ export function OverviewPage() {
     if (m.reverseVertical) items.push("反向滚轮");
     if (m.smoothScroll) items.push("120Hz 平滑");
     if (m.disablePointerAcceleration) items.push("线性指针");
-    if (m.controlRightGestures) items.push("右键手势");
+    if (m.dragGestures.some((g) => g.enabled)) items.push("拖动手势");
     if (m.button4Action !== "default" || m.button5Action !== "default") items.push("侧键");
     return items.length > 0 ? items.join(" · ") : "已暂停增强项";
   };
@@ -298,7 +298,7 @@ export function OverviewPage() {
         <CapabilityTile
           icon="mouse"
           title="鼠标增强"
-          description="外接鼠标滚轮 120Hz 平滑与独立反向，不干扰触控板，支持去指针加速、侧键映射与右键手势。"
+          description="外接鼠标滚轮 120Hz 平滑与独立反向，不干扰触控板，支持去指针加速、侧键映射与 1:1 跟手切屏手势。"
           summary={mouseSummary()}
           illustration="card-mouse"
           illustrationState={{

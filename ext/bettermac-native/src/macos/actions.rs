@@ -3,7 +3,7 @@ use std::process::{Child, Command, Stdio};
 use std::ptr;
 use std::sync::Mutex;
 
-use crate::config::{AlreadyFrontAction, LauncherActionType, LauncherBinding, MouseButtonAction};
+use crate::config::{LauncherActionType, LauncherBinding, MouseButtonAction};
 use crate::macos::accessibility::{self, AppToggle};
 use crate::macos::ffi::*;
 
@@ -51,7 +51,7 @@ pub fn post_single_key(key_code: CGKeyCode, key_down: bool, flags: CGEventFlags)
 }
 
 /// Execute a quick-launcher binding asynchronously so the CGEventTap never blocks.
-pub fn execute_launcher_binding(binding: LauncherBinding, already_front: AlreadyFrontAction) {
+pub fn execute_launcher_binding(binding: LauncherBinding) {
     if binding.action_type == LauncherActionType::Group {
         return;
     }
@@ -75,11 +75,8 @@ pub fn execute_launcher_binding(binding: LauncherBinding, already_front: Already
                     } else if let Some(stem) = target.strip_suffix(".app") {
                         candidates.push(stem.to_owned());
                     }
-                    match accessibility::toggle_running_app(
-                        &candidates,
-                        already_front == AlreadyFrontAction::Hide,
-                    ) {
-                        AppToggle::Hidden | AppToggle::Restored | AppToggle::Kept => return,
+                    match accessibility::toggle_running_app(&candidates) {
+                        AppToggle::Restored | AppToggle::Kept | AppToggle::Switched => return,
                         AppToggle::NotRunning | AppToggle::Background => {}
                     }
                     if target.starts_with('/') || target.ends_with(".app") {

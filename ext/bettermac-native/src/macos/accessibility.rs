@@ -292,85 +292,41 @@ pub enum AppToggle {
     NotRunning,
     /// Running in the background with visible state; the caller should ask the system to reopen it.
     Background,
-    /// Was frontmost and got hidden, so macOS returns to the previous app.
-    Hidden,
     /// Was hidden and got unhidden in place with all its windows, then activated.
     Restored,
-    /// Was frontmost and the user chose to keep it there.
+    /// Was frontmost with a single window and stayed focused.
     Kept,
+    /// Switched directly to one of the running app's windows.
+    Switched,
 }
 
-/// Toggle a running app matched by bundle ID, localized name, or bundle path (case-insensitive).
-/// Hidden apps are unhidden in place instead of being reopened, so their windows come back untouched.
-pub fn toggle_running_app(candidates: &[String], hide_when_front: bool) -> AppToggle {
+unsafe extern "C" {
+    fn BMToggleAppWindows(pid: i32) -> i32;
+}
+
+/// Focus a running app matched by bundle ID, localized name, or bundle path (case-insensitive),
+/// cycling through its windows when already frontmost.
+pub fn toggle_running_app(candidates: &[String]) -> AppToggle {
     let _pool = AutoreleasePool::new();
     unsafe {
         let Some(app) = find_running_app(candidates) else {
             return AppToggle::NotRunning;
         };
-        let msg_bool: extern "C" fn(*mut c_void, *mut c_void) -> bool =
-            std::mem::transmute(objc_msgSend as *const ());
-        let is_hidden = msg_bool(app, sel_registerName(c"isHidden".as_ptr()));
-        let is_active = msg_bool(app, sel_registerName(c"isActive".as_ptr()));
-        let has_windows = app_has_windows(app);
-
-        if is_hidden {
-            msg_bool(app, sel_registerName(c"unhide".as_ptr()));
-            activate_app_all_windows(app);
-            return AppToggle::Restored;
-        }
-        if is_active && has_windows != Some(false) {
-            if !hide_when_front {
-                // An active application can still have its target window behind another window
-                // or in a non-key state. Reactivate all windows so KeepFocus also repairs that state.
-                activate_app_all_windows(app);
-                return AppToggle::Kept;
-            }
-            msg_bool(app, sel_registerName(c"hide".as_ptr()));
-            return AppToggle::Hidden;
-        }
-        AppToggle::Background
-    }
-}
-
-/// Return whether a running application still owns any Accessibility windows.
-/// A running app can remain active after its last document window has been closed.
-unsafe fn app_has_windows(app: *mut c_void) -> Option<bool> {
-    unsafe {
         let sel_pid = sel_registerName(c"processIdentifier".as_ptr());
         let msg_i32: extern "C" fn(*mut c_void, *mut c_void) -> i32 =
             std::mem::transmute(objc_msgSend as *const ());
         let pid = msg_i32(app, sel_pid);
         if pid <= 0 {
-            return None;
+            return AppToggle::NotRunning;
         }
-
-        let ax_app = AXUIElementCreateApplication(pid);
-        if ax_app.is_null() {
-            return None;
+        match BMToggleAppWindows(pid) {
+            0 => AppToggle::NotRunning,
+            1 => AppToggle::Background,
+            2 => AppToggle::Restored,
+            3 => AppToggle::Kept,
+            4 => AppToggle::Switched,
+            _ => AppToggle::Background,
         }
-        let windows = copy_window_attr(ax_app, "AXWindows");
-        let has_windows = windows.map(|value| {
-            let count = if CFGetTypeID(value as CFTypeRef) == CFArrayGetTypeID() {
-                CFArrayGetCount(value as CFTypeRef)
-            } else {
-                0
-            };
-            CFRelease(value as CFTypeRef);
-            count > 0
-        });
-        CFRelease(ax_app as CFTypeRef);
-        has_windows
-    }
-}
-
-unsafe fn activate_app_all_windows(app: *mut c_void) {
-    unsafe {
-        // NSApplicationActivateAllWindows (1 << 0) | NSApplicationActivateIgnoringOtherApps (1 << 1)
-        let sel_activate = sel_registerName(c"activateWithOptions:".as_ptr());
-        let msg_activate: extern "C" fn(*mut c_void, *mut c_void, usize) -> bool =
-            std::mem::transmute(objc_msgSend as *const ());
-        let _ = msg_activate(app, sel_activate, 0b11);
     }
 }
 

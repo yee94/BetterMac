@@ -25,6 +25,9 @@ pub type CGEventTapPlacement = u32;
 pub type CGEventTapOptions = u32;
 pub type CGScrollEventUnit = u32;
 pub type CGKeyCode = u16;
+pub type CGDirectDisplayID = u32;
+pub type CGError = i32;
+pub type CFUUIDRef = *const c_void;
 
 pub type AXUIElementRef = *mut c_void;
 pub type AXValueRef = *mut c_void;
@@ -40,7 +43,7 @@ pub type io_connect_t = io_object_t;
 pub type IOOptionBits = u32;
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CGPoint {
     pub x: f64,
     pub y: f64,
@@ -51,6 +54,13 @@ pub struct CGPoint {
 pub struct CGSize {
     pub width: f64,
     pub height: f64,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CGRect {
+    pub origin: CGPoint,
+    pub size: CGSize,
 }
 
 // CoreGraphics Event Types
@@ -79,6 +89,8 @@ pub const kCGEventTapOptionDefault: CGEventTapOptions = 0;
 
 // CoreGraphics Event Fields
 pub const kCGMouseEventButtonNumber: CGEventField = 3;
+pub const kCGMouseEventDeltaX: CGEventField = 4;
+pub const kCGMouseEventDeltaY: CGEventField = 5;
 pub const kCGKeyboardEventAutorepeat: CGEventField = 8;
 pub const kCGKeyboardEventKeycode: CGEventField = 9;
 pub const kCGScrollWheelEventDeltaAxis1: CGEventField = 11;
@@ -147,6 +159,7 @@ unsafe extern "C" {
     pub fn CFGetTypeID(cf: CFTypeRef) -> usize;
     pub fn CFBooleanGetTypeID() -> usize;
     pub fn CFStringGetTypeID() -> usize;
+    pub fn CFDictionaryGetTypeID() -> usize;
     pub fn CFDictionaryCreate(
         allocator: CFAllocatorRef,
         keys: *const CFTypeRef,
@@ -155,6 +168,8 @@ unsafe extern "C" {
         key_callbacks: *const c_void,
         value_callbacks: *const c_void,
     ) -> CFDictionaryRef;
+    pub fn CFDictionaryGetValue(the_dict: CFDictionaryRef, key: CFTypeRef) -> CFTypeRef;
+    pub fn CFUUIDCreateString(allocator: CFAllocatorRef, uuid: CFUUIDRef) -> CFStringRef;
 
     pub fn CFMachPortCreateRunLoopSource(
         allocator: CFAllocatorRef,
@@ -173,6 +188,14 @@ unsafe extern "C" {
     pub fn CGRequestListenEventAccess() -> bool;
     pub fn CGPreflightScreenCaptureAccess() -> bool;
     pub fn CGRequestScreenCaptureAccess() -> bool;
+    pub fn CGMainDisplayID() -> CGDirectDisplayID;
+    pub fn CGGetActiveDisplayList(
+        max_displays: u32,
+        active_displays: *mut CGDirectDisplayID,
+        display_count: *mut u32,
+    ) -> CGError;
+    pub fn CGDisplayBounds(display: CGDirectDisplayID) -> CGRect;
+    pub fn CGDisplayCreateUUIDFromDisplayID(display: CGDirectDisplayID) -> CFUUIDRef;
     pub fn CGEventTapCreate(
         tap: CGEventTapLocation,
         place: CGEventTapPlacement,

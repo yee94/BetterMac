@@ -21,6 +21,8 @@ export interface ModifierPickerProps {
   hint?: string;
   value: ModifierMask;
   disabled?: boolean;
+  allowEmpty?: boolean;
+  emptyLabel?: string;
   onChange: (next: ModifierMask) => void;
 }
 
@@ -30,7 +32,7 @@ export function ModifierPicker(props: ModifierPickerProps) {
   const toggleKey = (key: keyof ModifierMask) => {
     const cur = props.value;
     const next: ModifierMask = { ...cur, [key]: !cur[key] };
-    if (!next.ctrl && !next.cmd && !next.opt && !next.shift) {
+    if (!props.allowEmpty && !next.ctrl && !next.cmd && !next.opt && !next.shift) {
       return;
     }
     props.onChange(next);
@@ -62,7 +64,7 @@ export function ModifierPicker(props: ModifierPickerProps) {
           }}
         >
           <Text style={{ fontSize: 11.5, fontWeight: "600", color: pal().accent }}>
-            {formatModifiers(props.value)}
+            {formatModifiers(props.value, props.emptyLabel ?? (props.allowEmpty ? "无修饰键" : "未设置"))}
           </Text>
         </View>
       </View>

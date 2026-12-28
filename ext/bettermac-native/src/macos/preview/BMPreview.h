@@ -8,6 +8,14 @@ typedef NS_ENUM(NSInteger, BMWindowAction) {
     BMWindowActivate, BMWindowMinimize, BMWindowClose
 };
 
+typedef NS_ENUM(int32_t, BMAppToggleResult) {
+    BMAppToggleNotRunning = 0,
+    BMAppToggleBackground = 1,
+    BMAppToggleRestored = 2,
+    BMAppToggleKept = 3,
+    BMAppToggleSwitched = 4,
+};
+
 // Window objects represent one snapshot. Keep the AX handle private to the index.
 @interface BMWindow : NSObject
 @property(nonatomic) pid_t pid;
@@ -25,6 +33,8 @@ void BMConfigureWindowTracking(bool enabled, NSSet<NSString *> *excluded);
 void BMQueryWindows(pid_t onlyPID, NSSet<NSString *> *excluded,
                     void (^completion)(NSArray<BMWindow *> *windows));
 void BMPerformWindowAction(BMWindow *window, BMWindowAction action, void (^completion)(void));
+// Called off the main thread by quick-launcher bindings to focus or cycle an app's windows.
+BMAppToggleResult BMToggleAppWindows(pid_t pid);
 
 // One nonactivating panel shared by the keyboard switcher and Dock previews.
 // All coordinates are AppKit screen coordinates. NSZeroRect means keyboard mode.

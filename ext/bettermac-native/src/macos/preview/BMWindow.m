@@ -1,8 +1,75 @@
 #import "BMPreview.h"
+#import <dlfcn.h>
 
-// HIServices exports this mapping, but it isn't part of the public AX API.
-// Without it, keep the AX window usable and leave capture disabled for it.
+// HIServices exports these mappings, though they aren't part of the public AX API.
+// Without them, keep regular AX windows usable and skip remote-token / capture paths.
 extern AXError _AXUIElementGetWindow(AXUIElementRef, CGWindowID *) __attribute__((weak_import));
+extern AXUIElementRef _AXUIElementCreateWithRemoteToken(CFDataRef) __attribute__((weak_import));
+
+typedef int BMCGSConnectionID;
+typedef BMCGSConnectionID (*BMSLSMainConnectionIDFn)(void);
+typedef CFArrayRef (*BMSLSCopySpacesForWindowsFn)(BMCGSConnectionID, int, CFArrayRef);
+typedef CGError (*BMSLPSSetFrontProcessWithOptionsFn)(const ProcessSerialNumber *, CGWindowID, uint32_t);
+typedef CGError (*BMSLPSPostEventRecordToFn)(const ProcessSerialNumber *, uint8_t *);
+typedef OSStatus (*BMGetProcessForPIDFn)(pid_t, ProcessSerialNumber *);
+
+static BMSLSMainConnectionIDFn bmSLSMainConnectionID;
+static BMSLSCopySpacesForWindowsFn bmSLSCopySpacesForWindows;
+static BMSLPSSetFrontProcessWithOptionsFn bmSLPSSetFrontProcessWithOptions;
+static BMSLPSPostEventRecordToFn bmSLPSPostEventRecordTo;
+static BMGetProcessForPIDFn bmGetProcessForPID;
+
+static void BMLoadSkyLight(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *sl = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
+        if (sl) {
+            bmSLSMainConnectionID = (BMSLSMainConnectionIDFn)dlsym(sl, "SLSMainConnectionID");
+            bmSLSCopySpacesForWindows = (BMSLSCopySpacesForWindowsFn)dlsym(sl, "SLSCopySpacesForWindows");
+            bmSLPSSetFrontProcessWithOptions =
+                (BMSLPSSetFrontProcessWithOptionsFn)dlsym(sl, "_SLPSSetFrontProcessWithOptions");
+            bmSLPSPostEventRecordTo = (BMSLPSPostEventRecordToFn)dlsym(sl, "SLPSPostEventRecordTo");
+        }
+        void *hi = dlopen(
+            "/System/Library/Frameworks/ApplicationServices.framework/Frameworks/HIServices.framework/HIServices",
+            RTLD_LAZY);
+        if (hi) {
+            bmGetProcessForPID = (BMGetProcessForPIDFn)dlsym(hi, "GetProcessForPID");
+        }
+    });
+}
+
+static BOOL BMWindowBelongsToAnySpace(CGWindowID wid) {
+    if (wid == kCGNullWindowID) return NO;
+    BMLoadSkyLight();
+    if (!bmSLSMainConnectionID || !bmSLSCopySpacesForWindows) return NO;
+    BMCGSConnectionID cid = bmSLSMainConnectionID();
+    if (!cid) return NO;
+    NSArray *spaces = CFBridgingRelease(bmSLSCopySpacesForWindows(cid, 0x7, (__bridge CFArrayRef)@[@(wid)]));
+    return spaces.count > 0;
+}
+
+static BOOL BMFocusWindowWithSkyLight(pid_t pid, CGWindowID wid) {
+    if (pid <= 0 || wid == kCGNullWindowID) return NO;
+    BMLoadSkyLight();
+    if (!bmGetProcessForPID || !bmSLPSSetFrontProcessWithOptions || !bmSLPSPostEventRecordTo) return NO;
+    ProcessSerialNumber psn = {0, 0};
+    if (bmGetProcessForPID(pid, &psn) != noErr) return NO;
+    // kCPSUserGenerated = 0x200 switches to the target window's Space and activates only that window.
+    if (bmSLPSSetFrontProcessWithOptions(&psn, wid, 0x200) != kCGErrorSuccess) return NO;
+    // Deliver the WindowServer make-key-window event pair so keyboard focus lands on `wid`.
+    uint8_t bytes[0xf8];
+    memset(bytes, 0, sizeof(bytes));
+    bytes[0x04] = 0xf8;
+    bytes[0x3a] = 0x10;
+    memcpy(bytes + 0x3c, &wid, sizeof(uint32_t));
+    memset(bytes + 0x20, 0xff, 0x10);
+    bytes[0x08] = 0x01;
+    bmSLPSPostEventRecordTo(&psn, bytes);
+    bytes[0x08] = 0x02;
+    bmSLPSPostEventRecordTo(&psn, bytes);
+    return YES;
+}
 
 @interface BMWindow ()
 // AXUIElement is a CF type. ARC retains the bridged object past the AXWindows array.
@@ -39,6 +106,9 @@ extern AXError _AXUIElementGetWindow(AXUIElementRef, CGWindowID *) __attribute__
 @implementation BMAppSnapshot
 @end
 static NSMutableDictionary<NSNumber *, BMAppSnapshot *> *appSnapshots;
+// Cache AXUIElement handles by pid -> windowID so windows in other Spaces can be
+// queried without repeating remote-token scans. Entries are pruned against CGWindowList.
+static NSMutableDictionary<NSNumber *, NSMutableDictionary<NSNumber *, id> *> *knownElementsByPID;
 static NSArray<NSRunningApplication *> *desktopApps;
 static NSTimeInterval desktopAppsReadAt;
 
@@ -107,17 +177,40 @@ static BOOL BMIncludeApp(NSRunningApplication *app, NSSet<NSString *> *excluded)
 // Keep only AX identities, never titles, images or old snapshots. This also
 // distinguishes two windows with identical titles when CG metadata is absent.
 static NSMutableArray *recentElements;
+static NSMutableArray<NSNumber *> *recentWindowIDs;
 static NSSet<NSString *> *trackedExclusions;
 static id activationObserver;
 static NSRunningApplication *observedApp;
 static id focusObserver;
 
+static CGWindowID BMWindowNumber(AXUIElementRef element) {
+    CGWindowID number = kCGNullWindowID;
+    if (!_AXUIElementGetWindow || _AXUIElementGetWindow(element, &number) != kAXErrorSuccess)
+        return kCGNullWindowID;
+    return number;
+}
+
+static void BMRememberWindow(id element, CGWindowID windowID) {
+    if (BMIsElement(element)) {
+        if (!recentElements) recentElements = [NSMutableArray array];
+        [recentElements removeObject:element];
+        [recentElements insertObject:element atIndex:0];
+        if (recentElements.count > 64) [recentElements removeLastObject];
+        if (windowID == kCGNullWindowID) {
+            windowID = BMWindowNumber((__bridge AXUIElementRef)element);
+        }
+    }
+    if (windowID != kCGNullWindowID) {
+        if (!recentWindowIDs) recentWindowIDs = [NSMutableArray array];
+        NSNumber *num = @(windowID);
+        [recentWindowIDs removeObject:num];
+        [recentWindowIDs insertObject:num atIndex:0];
+        if (recentWindowIDs.count > 64) [recentWindowIDs removeLastObject];
+    }
+}
+
 static void BMRemember(id element) {
-    if (!BMIsElement(element)) return;
-    if (!recentElements) recentElements = [NSMutableArray array];
-    [recentElements removeObject:element];
-    [recentElements insertObject:element atIndex:0];
-    if (recentElements.count > 64) [recentElements removeLastObject];
+    BMRememberWindow(element, kCGNullWindowID);
 }
 
 static void BMFocusChanged(AXObserverRef observer, AXUIElementRef element,
@@ -181,6 +274,7 @@ static void BMTrackFocus(NSSet<NSString *> *excluded) {
         focusObserver = nil;
         observedApp = nil;
         recentElements = nil;
+        recentWindowIDs = nil;
     }
     BMObserveFrontApp();
 }
@@ -201,18 +295,237 @@ void BMConfigureWindowTracking(bool enabled, NSSet<NSString *> *excluded) {
             observedApp = nil;
             trackedExclusions = nil;
             recentElements = nil;
+            recentWindowIDs = nil;
         }
     });
 }
 
-static CGWindowID BMWindowNumber(AXUIElementRef element) {
-    CGWindowID number = kCGNullWindowID;
-    if (!_AXUIElementGetWindow || _AXUIElementGetWindow(element, &number) != kAXErrorSuccess)
-        return kCGNullWindowID;
-    return number;
+static NSDictionary<NSNumber *, NSArray<NSDictionary *> *> *BMCandidateCGWindowsByPID(
+    NSArray<NSDictionary *> *info, NSSet<NSNumber *> *targetPIDs) {
+    NSMutableDictionary<NSNumber *, NSMutableArray<NSDictionary *> *> *grouped = [NSMutableDictionary dictionary];
+    for (NSDictionary *row in info) {
+        NSNumber *pid = row[(__bridge id)kCGWindowOwnerPID];
+        if (!pid || (targetPIDs && ![targetPIDs containsObject:pid])) continue;
+        if ([row[(__bridge id)kCGWindowLayer] intValue] != 0) continue;
+        NSNumber *alpha = row[(__bridge id)kCGWindowAlpha];
+        if (alpha && alpha.doubleValue <= 0.01) continue;
+        NSDictionary *bounds = row[(__bridge id)kCGWindowBounds];
+        if ([bounds[@"Width"] doubleValue] < 80 || [bounds[@"Height"] doubleValue] < 80) continue;
+        if (!row[(__bridge id)kCGWindowNumber]) continue;
+        NSMutableArray<NSDictionary *> *list = grouped[pid];
+        if (!list) grouped[pid] = list = [NSMutableArray array];
+        [list addObject:row];
+    }
+    return grouped;
 }
 
-static NSArray<BMWindow *> *BMReadApp(NSRunningApplication *app, NSTimeInterval deadline, BOOL *complete) {
+static void BMPruneKnownElements(NSArray<NSDictionary *> *info) {
+    if (!knownElementsByPID) return;
+    NSMutableDictionary<NSNumber *, NSMutableSet<NSNumber *> *> *liveByPID = [NSMutableDictionary dictionary];
+    for (NSDictionary *row in info) {
+        if ([row[(__bridge id)kCGWindowLayer] intValue] != 0) continue;
+        NSNumber *pid = row[(__bridge id)kCGWindowOwnerPID];
+        NSNumber *wid = row[(__bridge id)kCGWindowNumber];
+        if (!pid || !wid) continue;
+        NSMutableSet *set = liveByPID[pid];
+        if (!set) liveByPID[pid] = set = [NSMutableSet set];
+        [set addObject:wid];
+    }
+    @synchronized (knownElementsByPID) {
+        for (NSNumber *pid in [knownElementsByPID allKeys]) {
+            NSSet *live = liveByPID[pid];
+            if (!live.count) {
+                [knownElementsByPID removeObjectForKey:pid];
+                continue;
+            }
+            NSMutableDictionary *entries = knownElementsByPID[pid];
+            for (NSNumber *wid in [entries allKeys]) {
+                if (![live containsObject:wid]) [entries removeObjectForKey:wid];
+            }
+            if (!entries.count) [knownElementsByPID removeObjectForKey:pid];
+        }
+    }
+}
+
+static void BMCacheKnownElement(pid_t pid, CGWindowID wid, id value) {
+    if (pid <= 0 || wid == kCGNullWindowID || !value) return;
+    if (!knownElementsByPID) knownElementsByPID = [NSMutableDictionary dictionary];
+    @synchronized (knownElementsByPID) {
+        NSNumber *pidKey = @(pid);
+        NSMutableDictionary *entries = knownElementsByPID[pidKey];
+        if (!entries) knownElementsByPID[pidKey] = entries = [NSMutableDictionary dictionary];
+        entries[@(wid)] = value;
+    }
+}
+
+static id BMLookupKnownElement(pid_t pid, CGWindowID wid) {
+    if (pid <= 0 || wid == kCGNullWindowID || !knownElementsByPID) return nil;
+    @synchronized (knownElementsByPID) {
+        return knownElementsByPID[@(pid)][@(wid)];
+    }
+}
+
+static BMWindow *BMReadAXWindow(NSRunningApplication *app, id value, pid_t pid,
+                                NSTimeInterval deadline, id focusedAttr, id mainAttr,
+                                NSArray *attrNames, BOOL *aborted) {
+    NSTimeInterval remaining = deadline - NSProcessInfo.processInfo.systemUptime;
+    if (remaining <= 0) {
+        if (aborted) *aborted = YES;
+        return nil;
+    }
+    AXUIElementRef element = BMElement(value, pid, MIN(BMReadTimeout, remaining));
+    if (!element) return nil;
+    AXError error = kAXErrorSuccess;
+    NSArray *fields = BMAttributes(element, attrNames, &error);
+    if (error == kAXErrorCannotComplete) {
+        if (aborted) *aborted = YES;
+        return nil;
+    }
+    if (![fields[0] isEqual:(__bridge id)kAXWindowRole]) return nil;
+    id subrole = fields[1];
+    BOOL standard = [subrole isEqual:(__bridge id)kAXStandardWindowSubrole];
+    BOOL dialog = [subrole isEqual:(__bridge id)kAXDialogSubrole] ||
+                  [subrole isEqual:(__bridge id)kAXSystemDialogSubrole];
+    BOOL unspecified = ![subrole isKindOfClass:NSString.class] || [subrole isEqual:(__bridge id)kAXUnknownSubrole];
+    if (!standard && !dialog && !(unspecified && BMIsElement(fields[4]))) return nil;
+
+    BMWindow *window = [BMWindow new];
+    window.app = app;
+    window.pid = pid;
+    window.element = value;
+    window.windowID = BMWindowNumber(element);
+    NSString *title = [fields[2] isKindOfClass:NSString.class] ? fields[2] : nil;
+    if (!title.length) title = app.localizedName;
+    if (!title.length) title = app.bundleIdentifier;
+    window.title = title.length ? title : @"";
+    window.minimized = [fields[3] isEqual:@YES];
+    window.focused = focusedAttr && [value isEqual:focusedAttr];
+    window.mainWindow = mainAttr && [value isEqual:mainAttr];
+    return window;
+}
+
+static void BMRecoverOtherSpaceWindows(NSRunningApplication *app,
+                                       NSArray<NSDictionary *> *cgRows,
+                                       NSMutableArray<BMWindow *> *windows,
+                                       NSMutableSet<NSNumber *> *coveredWids,
+                                       NSTimeInterval deadline,
+                                       id focusedAttr,
+                                       id mainAttr,
+                                       NSArray *attrNames) {
+    if (!cgRows.count) return;
+    pid_t pid = app.processIdentifier;
+
+    // Only inspect CG windows that aren't already returned by standard AX AND belong to a Space.
+    NSMutableDictionary<NSNumber *, NSDictionary *> *missingRows = [NSMutableDictionary dictionary];
+    NSMutableArray<NSNumber *> *missingOrder = [NSMutableArray array];
+    for (NSDictionary *row in cgRows) {
+        NSNumber *wid = row[(__bridge id)kCGWindowNumber];
+        if (!wid || [coveredWids containsObject:wid] || missingRows[wid]) continue;
+        if (!BMWindowBelongsToAnySpace(wid.unsignedIntValue)) continue;
+        missingRows[wid] = row;
+        [missingOrder addObject:wid];
+    }
+    if (!missingOrder.count) return;
+
+    // 1. Try cached AXUIElement handles first (O(1), ~0.1ms per window).
+    NSMutableSet<NSNumber *> *needScan = [NSMutableSet set];
+    for (NSNumber *wid in missingOrder) {
+        id cached = BMLookupKnownElement(pid, wid.unsignedIntValue);
+        if (BMIsElement(cached)) {
+            BOOL aborted = NO;
+            BMWindow *window = BMReadAXWindow(app, cached, pid, deadline, focusedAttr, mainAttr, attrNames, &aborted);
+            if (window && window.windowID == wid.unsignedIntValue) {
+                [windows addObject:window];
+                [coveredWids addObject:wid];
+                [missingRows removeObjectForKey:wid];
+                continue;
+            }
+            if (aborted) return;
+        } else if (cached == [NSNull null]) {
+            continue;
+        }
+        [needScan addObject:wid];
+    }
+
+    // 2. Discover AXUIElements for uncached cross-Space windows via HIServices remote tokens.
+    if (needScan.count > 0 && _AXUIElementCreateWithRemoteToken && _AXUIElementGetWindow) {
+        static const uint64_t BMRemoteTokenScanLimit = 2500;
+        BOOL finishedFullScan = YES;
+        for (uint64_t elemId = 0; elemId < BMRemoteTokenScanLimit && needScan.count > 0; ++elemId) {
+            if ((elemId & 31) == 0 && NSProcessInfo.processInfo.systemUptime >= deadline) {
+                finishedFullScan = NO;
+                break;
+            }
+            uint8_t buf[20];
+            memset(buf, 0, sizeof(buf));
+            int32_t p = pid;
+            int32_t zero = 0;
+            int32_t magic = 0x636f636f;
+            memcpy(buf, &p, 4);
+            memcpy(buf + 4, &zero, 4);
+            memcpy(buf + 8, &magic, 4);
+            memcpy(buf + 12, &elemId, 8);
+            CFDataRef token = CFDataCreate(kCFAllocatorDefault, buf, sizeof(buf));
+            if (!token) continue;
+            AXUIElementRef el = _AXUIElementCreateWithRemoteToken(token);
+            CFRelease(token);
+            if (!el) continue;
+            id bridged = CFBridgingRelease(el);
+            AXUIElementRef checked = BMElement(bridged, pid, 0.03f);
+            if (!checked) continue;
+            CGWindowID wid = BMWindowNumber(checked);
+            if (wid == kCGNullWindowID) continue;
+            NSNumber *widKey = @(wid);
+            if (![needScan containsObject:widKey]) continue;
+            BOOL aborted = NO;
+            BMWindow *window = BMReadAXWindow(app, bridged, pid, deadline, focusedAttr, mainAttr, attrNames, &aborted);
+            if (window && window.windowID == wid) {
+                BMCacheKnownElement(pid, wid, bridged);
+                [windows addObject:window];
+                [coveredWids addObject:widKey];
+                [needScan removeObject:widKey];
+                [missingRows removeObjectForKey:widKey];
+            }
+            if (aborted) {
+                finishedFullScan = NO;
+                break;
+            }
+        }
+        if (finishedFullScan) {
+            for (NSNumber *wid in needScan) {
+                BMCacheKnownElement(pid, wid.unsignedIntValue, [NSNull null]);
+            }
+        }
+    }
+
+    // 3. Fallback for cross-Space windows belonging to apps that don't expose remote AX tokens
+    //    (e.g. WeChat in an inactive Space). SkyLight can still focus them by CGWindowID.
+    for (NSNumber *wid in missingOrder) {
+        NSDictionary *row = missingRows[wid];
+        if (!row) continue;
+        NSDictionary *bounds = row[(__bridge id)kCGWindowBounds];
+        if ([bounds[@"Width"] doubleValue] < 200 || [bounds[@"Height"] doubleValue] < 200) continue;
+        NSString *cgTitle = [row[(__bridge id)kCGWindowName] isKindOfClass:NSString.class]
+            ? row[(__bridge id)kCGWindowName] : nil;
+        if (!cgTitle.length && windows.count > 0) continue;
+        BMWindow *window = [BMWindow new];
+        window.app = app;
+        window.pid = pid;
+        window.element = nil;
+        window.windowID = wid.unsignedIntValue;
+        NSString *title = cgTitle.length ? cgTitle : app.localizedName;
+        if (!title.length) title = app.bundleIdentifier;
+        window.title = title.length ? title : @"";
+        window.minimized = NO;
+        window.focused = NO;
+        window.mainWindow = NO;
+        [windows addObject:window];
+        [coveredWids addObject:wid];
+    }
+}
+
+static NSArray<BMWindow *> *BMReadApp(NSRunningApplication *app, NSTimeInterval deadline,
+                                      NSArray<NSDictionary *> *cgRows, BOOL *complete) {
     *complete = NO;
     pid_t pid = app.processIdentifier;
     // Some apps initialize accessibility on the first request. Give the root
@@ -226,47 +539,36 @@ static NSArray<BMWindow *> *BMReadApp(NSRunningApplication *app, NSTimeInterval 
                                           (__bridge id)kAXFocusedWindowAttribute,
                                           (__bridge id)kAXMainWindowAttribute], &error);
     CFRelease(root);
-    if (!attrs) return @[];
 
-    // Query the key window first, even if a partial AXWindows response omits it.
-    NSMutableOrderedSet *elements = [NSMutableOrderedSet orderedSet];
-    if (BMIsElement(attrs[1])) [elements addObject:attrs[1]];
-    if (BMIsElement(attrs[2])) [elements addObject:attrs[2]];
-    if ([attrs[0] isKindOfClass:NSArray.class]) [elements addObjectsFromArray:attrs[0]];
-    NSMutableArray<BMWindow *> *windows = [NSMutableArray array];
     NSArray *names = @[(__bridge id)kAXRoleAttribute, (__bridge id)kAXSubroleAttribute,
                        (__bridge id)kAXTitleAttribute, (__bridge id)kAXMinimizedAttribute,
                        (__bridge id)kAXCloseButtonAttribute];
-    for (id value in elements) {
-        remaining = deadline - NSProcessInfo.processInfo.systemUptime;
-        if (remaining <= 0) return windows;
-        AXUIElementRef element = BMElement(value, pid, MIN(BMReadTimeout, remaining));
-        if (!element) continue;
-        NSArray *fields = BMAttributes(element, names, &error);
-        if (error == kAXErrorCannotComplete) return windows;
-        if (![fields[0] isEqual:(__bridge id)kAXWindowRole]) continue;
-        id subrole = fields[1];
-        BOOL standard = [subrole isEqual:(__bridge id)kAXStandardWindowSubrole];
-        BOOL dialog = [subrole isEqual:(__bridge id)kAXDialogSubrole] ||
-                      [subrole isEqual:(__bridge id)kAXSystemDialogSubrole];
-        BOOL unspecified = ![subrole isKindOfClass:NSString.class] || [subrole isEqual:(__bridge id)kAXUnknownSubrole];
-        if (!standard && !dialog && !(unspecified && BMIsElement(fields[4]))) continue;
+    NSMutableArray<BMWindow *> *windows = [NSMutableArray array];
+    NSMutableSet<NSNumber *> *coveredWids = [NSMutableSet set];
+    id focusedAttr = attrs ? attrs[1] : nil;
+    id mainAttr = attrs ? attrs[2] : nil;
 
-        BMWindow *window = [BMWindow new];
-        window.app = app;
-        window.pid = pid;
-        window.element = value;
-        window.windowID = BMWindowNumber(element);
-        NSString *title = [fields[2] isKindOfClass:NSString.class] ? fields[2] : nil;
-        if (!title.length) title = app.localizedName;
-        if (!title.length) title = app.bundleIdentifier;
-        window.title = title.length ? title : @"";
-        window.minimized = [fields[3] isEqual:@YES];
-        window.focused = [value isEqual:attrs[1]];
-        window.mainWindow = [value isEqual:attrs[2]];
-        [windows addObject:window];
+    if (attrs) {
+        // Query the key window first, even if a partial AXWindows response omits it.
+        NSMutableOrderedSet *elements = [NSMutableOrderedSet orderedSet];
+        if (BMIsElement(focusedAttr)) [elements addObject:focusedAttr];
+        if (BMIsElement(mainAttr)) [elements addObject:mainAttr];
+        if ([attrs[0] isKindOfClass:NSArray.class]) [elements addObjectsFromArray:attrs[0]];
+        for (id value in elements) {
+            BOOL aborted = NO;
+            BMWindow *window = BMReadAXWindow(app, value, pid, deadline, focusedAttr, mainAttr, names, &aborted);
+            if (aborted) return windows;
+            if (!window) continue;
+            if (window.windowID != kCGNullWindowID) {
+                BMCacheKnownElement(pid, window.windowID, value);
+                [coveredWids addObject:@(window.windowID)];
+            }
+            [windows addObject:window];
+        }
     }
-    *complete = YES;
+
+    BMRecoverOtherSpaceWindows(app, cgRows, windows, coveredWids, deadline, focusedAttr, mainAttr, names);
+    if (attrs || windows.count > 0) *complete = YES;
     return windows;
 }
 
@@ -305,14 +607,18 @@ static NSArray<BMWindow *> *BMOrderWindows(NSArray<BMWindow *> *windows, NSArray
             if (window.zOrder != NSNotFound && (!front || window.zOrder < front.zOrder)) front = window;
         }
         window.focused = NO;
-        window.recentOrder = recentElements ? [recentElements indexOfObject:window.element] : NSNotFound;
+        NSUInteger recent = NSNotFound;
+        if (recentElements && window.element) recent = [recentElements indexOfObject:window.element];
+        if (recent == NSNotFound && recentWindowIDs && window.windowID != kCGNullWindowID)
+            recent = [recentWindowIDs indexOfObject:@(window.windowID)];
+        window.recentOrder = recent;
         [result addObject:window];
     }
     // An excluded panel or a sheet may be key. Prefer its app's main document
     // and use the top visible window only if AX supplies neither candidate.
     if (!focused) focused = main ? main : front;
     focused.focused = YES;
-    if (focused) BMRemember(focused.element);
+    if (focused) BMRememberWindow(focused.element, focused.windowID);
     [result sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(BMWindow *a, BMWindow *b) {
         if (a.focused != b.focused) return a.focused ? NSOrderedAscending : NSOrderedDescending;
         if (a.recentOrder != b.recentOrder) return a.recentOrder < b.recentOrder ? NSOrderedAscending : NSOrderedDescending;
@@ -365,6 +671,7 @@ static NSArray<BMWindow *> *BMSnapshot(pid_t onlyPID, NSSet<NSString *> *exclude
 
     NSArray *info = CFBridgingRelease(CGWindowListCopyWindowInfo(
         kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    BMPruneKnownElements(info);
     NSDictionary *signatures = BMWindowSignatures(info);
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     if (!appSnapshots) appSnapshots = [NSMutableDictionary dictionary];
@@ -377,6 +684,7 @@ static NSArray<BMWindow *> *BMSnapshot(pid_t onlyPID, NSSet<NSString *> *exclude
     // with the same title. Cached background rows are copied before ranking.
     NSMutableArray *batches = [NSMutableArray arrayWithCapacity:apps.count];
     NSMutableArray<NSNumber *> *misses = [NSMutableArray array];
+    NSMutableSet<NSNumber *> *missPIDs = [NSMutableSet set];
     pid_t frontPID = workspace.frontmostApplication.processIdentifier;
     for (NSRunningApplication *app in apps) {
         NSNumber *pid = @(app.processIdentifier);
@@ -388,11 +696,14 @@ static NSArray<BMWindow *> *BMSnapshot(pid_t onlyPID, NSSet<NSString *> *exclude
         } else {
             [appSnapshots removeObjectForKey:pid];
             [misses addObject:@(batches.count)];
+            [missPIDs addObject:pid];
             [batches addObject:@[]];
         }
     }
+    NSDictionary<NSNumber *, NSArray<NSDictionary *> *> *cgCandidates =
+        missPIDs.count ? BMCandidateCGWindowsByPID(info, missPIDs) : @{};
     // Bound fan-out and total scan time even with several unresponsive apps.
-    NSTimeInterval deadline = now + 0.18;
+    NSTimeInterval deadline = now + 0.25;
     NSMutableIndexSet *completeBatches = [NSMutableIndexSet indexSet];
     __block NSUInteger next = 0;
     NSUInteger workers = MIN(misses.count, 8);
@@ -405,7 +716,8 @@ static NSArray<BMWindow *> *BMSnapshot(pid_t onlyPID, NSSet<NSString *> *exclude
             @autoreleasepool {
                 index = misses[index].unsignedIntegerValue;
                 BOOL complete;
-                NSArray *batch = BMReadApp(apps[index], deadline, &complete);
+                NSRunningApplication *app = apps[index];
+                NSArray *batch = BMReadApp(app, deadline, cgCandidates[@(app.processIdentifier)], &complete);
                 @synchronized (batches) {
                     batches[index] = batch;
                     if (complete) [completeBatches addIndex:index];
@@ -451,51 +763,85 @@ static void BMPressButton(AXUIElementRef element, pid_t pid, CFStringRef attribu
     if (target) AXUIElementPerformAction(target, kAXPressAction);
 }
 
-static void BMApplyAction(BMWindow *window, BMWindowAction action) {
+static BOOL BMApplyAction(BMWindow *window, BMWindowAction action) {
     NSRunningApplication *app = window.app;
     pid_t pid = window.pid;
     [appSnapshots removeObjectForKey:@(pid)];
-    if (app.terminated || pid <= 0 || app.processIdentifier != pid) return;
+    if (app.terminated || pid <= 0 || app.processIdentifier != pid) return NO;
     AXUIElementRef element = BMElement(window.element, pid, BMActionTimeout);
-    if (!element || ![BMAttribute(element, kAXRoleAttribute) isEqual:(__bridge id)kAXWindowRole]) return;
-    CGWindowID number = BMWindowNumber(element);
-    if (window.windowID && number && number != window.windowID) return;
+    CGWindowID number = kCGNullWindowID;
+    if (element) {
+        if (![BMAttribute(element, kAXRoleAttribute) isEqual:(__bridge id)kAXWindowRole]) {
+            element = NULL;
+        } else {
+            number = BMWindowNumber(element);
+            if (window.windowID && number && number != window.windowID) return NO;
+        }
+    }
+    CGWindowID targetWid = number != kCGNullWindowID ? number : window.windowID;
 
     switch (action) {
         case BMWindowClose:
+            if (!element) return NO;
             // A timed-out press can still have opened a save sheet. Never retry it.
             BMPressButton(element, pid, kAXCloseButtonAttribute);
-            break;
+            return YES;
         case BMWindowMinimize: {
+            if (!element) return NO;
             AXError error = AXUIElementSetAttributeValue(element, kAXMinimizedAttribute, kCFBooleanTrue);
             if (error == kAXErrorAttributeUnsupported || error == kAXErrorNotImplemented)
                 BMPressButton(element, pid, kAXMinimizeButtonAttribute);
-            break;
+            return YES;
         }
         case BMWindowActivate: {
+            if (!element && targetWid == kCGNullWindowID) return NO;
             if (app.hidden) [app unhide];
-            id minimized = BMAttribute(element, kAXMinimizedAttribute);
-            if ([minimized isEqual:@YES] || (!minimized && window.minimized)) {
-                AXError restore = AXUIElementSetAttributeValue(element, kAXMinimizedAttribute, kCFBooleanFalse);
-                if (restore != kAXErrorSuccess && ![BMAttribute(element, kAXMinimizedAttribute) isEqual:@NO]) return;
+            if (element) {
+                id minimized = BMAttribute(element, kAXMinimizedAttribute);
+                if ([minimized isEqual:@YES] || (!minimized && window.minimized)) {
+                    AXError restore = AXUIElementSetAttributeValue(element, kAXMinimizedAttribute, kCFBooleanFalse);
+                    if (restore != kAXErrorSuccess && ![BMAttribute(element, kAXMinimizedAttribute) isEqual:@NO]) return NO;
+                }
             }
 
-            // Choose the document before activating its app, then raise that same
-            // AX window after activation. Never request activation of all windows.
+            // Use SkyLight to switch Spaces and transfer keyboard focus to the exact CGWindowID
+            // without pulling unrelated windows of the same app forward.
+            BOOL slsFocused = BMFocusWindowWithSkyLight(pid, targetWid);
+
+            if (!element) {
+                if (!slsFocused) return NO;
+                BMRememberWindow(nil, targetWid);
+                return YES;
+            }
+
+            // Also synchronize AX main/focused/raise state so AppKit/Electron/Chromium apps
+            // update their internal key window even when SkyLight focus is unavailable.
             AXError main = AXUIElementSetAttributeValue(element, kAXMainAttribute, kCFBooleanTrue);
-            if (main == kAXErrorInvalidUIElement || main == kAXErrorCannotComplete) return;
-            if (main != kAXErrorSuccess && AXUIElementPerformAction(element, kAXRaiseAction) != kAXErrorSuccess) return;
+            if (!slsFocused) {
+                if (main == kAXErrorInvalidUIElement || main == kAXErrorCannotComplete) return NO;
+                if (main != kAXErrorSuccess && AXUIElementPerformAction(element, kAXRaiseAction) != kAXErrorSuccess)
+                    return NO;
+            }
             AXUIElementRef root = BMCreateAppElement(pid, BMActionTimeout);
-            if (!root) return;
-            if (!app.active && AXUIElementSetAttributeValue(root, kAXFrontmostAttribute, kCFBooleanTrue) != kAXErrorSuccess)
-                [app activateWithOptions:0];
-            AXUIElementSetAttributeValue(root, kAXFocusedWindowAttribute, element);
-            AXUIElementPerformAction(element, kAXRaiseAction);
-            if ([BMAttribute(root, kAXFocusedWindowAttribute) isEqual:window.element]) BMRemember(window.element);
-            CFRelease(root);
-            break;
+            if (root) {
+                if (!slsFocused && !app.active &&
+                    AXUIElementSetAttributeValue(root, kAXFrontmostAttribute, kCFBooleanTrue) != kAXErrorSuccess) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+                    [app activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+#pragma clang diagnostic pop
+                }
+                AXUIElementSetAttributeValue(root, kAXFocusedWindowAttribute, element);
+                AXUIElementPerformAction(element, kAXRaiseAction);
+                CFRelease(root);
+            } else {
+                AXUIElementPerformAction(element, kAXRaiseAction);
+            }
+            BMRememberWindow(window.element, targetWid);
+            return YES;
         }
     }
+    return NO;
 }
 
 void BMPerformWindowAction(BMWindow *window, BMWindowAction action, void (^completion)(void)) {
@@ -505,4 +851,324 @@ void BMPerformWindowAction(BMWindow *window, BMWindowAction action, void (^compl
             dispatch_async(dispatch_get_main_queue(), completion);
         }
     });
+}
+
+typedef NS_ENUM(NSInteger, BMCycleDecision) {
+    BMCycleDecisionActivate,
+    BMCycleDecisionKeepFocus,
+};
+
+@interface BMWindowRef : NSObject
+@property(nonatomic) CGWindowID windowID;
+@property(nonatomic, strong) id element;
+@end
+@implementation BMWindowRef
+@end
+
+@interface BMAppCycleState : NSObject
+@property(nonatomic) pid_t pid;
+@property(nonatomic, strong) NSMutableArray<BMWindowRef *> *order;
+@property(nonatomic, strong) NSMutableArray<BMWindowRef *> *visited;
+@property(nonatomic, strong) BMWindowRef *lastActivated;
+@property(nonatomic) NSTimeInterval updatedAt;
+- (BMAppCycleState *)copyState;
+@end
+@implementation BMAppCycleState
+- (BMAppCycleState *)copyState {
+    BMAppCycleState *copy = [BMAppCycleState new];
+    copy.pid = self.pid;
+    copy.order = [self.order mutableCopy];
+    copy.visited = [self.visited mutableCopy];
+    copy.lastActivated = self.lastActivated;
+    copy.updatedAt = self.updatedAt;
+    return copy;
+}
+@end
+
+static const NSTimeInterval BMCycleRapidGrace = 1.0;
+static const NSTimeInterval BMCycleComboWindow = 3.0;
+static BMAppCycleState *launcherCycle;
+
+static BMWindowRef *BMRefForWindow(BMWindow *window) {
+    BMWindowRef *ref = [BMWindowRef new];
+    ref.windowID = window.windowID;
+    ref.element = window.element;
+    return ref;
+}
+
+static BOOL BMWindowMatchesRef(BMWindow *window, BMWindowRef *ref) {
+    if (!window || !ref) return NO;
+    if (window.windowID != kCGNullWindowID && ref.windowID != kCGNullWindowID)
+        return window.windowID == ref.windowID;
+    return window.element && ref.element && [window.element isEqual:ref.element];
+}
+
+static BOOL BMWindowInRefs(BMWindow *window, NSArray<BMWindowRef *> *refs) {
+    for (BMWindowRef *ref in refs) {
+        if (BMWindowMatchesRef(window, ref)) return YES;
+    }
+    return NO;
+}
+
+static BMWindow *BMFindWindowMatchingRef(NSArray<BMWindow *> *windows, BMWindowRef *ref) {
+    for (BMWindow *window in windows) {
+        if (BMWindowMatchesRef(window, ref)) return window;
+    }
+    return nil;
+}
+
+static BMCycleDecision BMNextCycleStep(pid_t pid,
+                                       BOOL isActive,
+                                       NSArray<BMWindow *> *windows,
+                                       NSTimeInterval now,
+                                       BMAppCycleState * __strong *statePtr,
+                                       BMWindow * __autoreleasing *targetOut) {
+    if (targetOut) *targetOut = nil;
+    BMAppCycleState *state = (statePtr && *statePtr) ? [*statePtr copyState] : nil;
+
+    if (!isActive) {
+        BMWindow *target = windows.firstObject;
+        BMAppCycleState *fresh = [BMAppCycleState new];
+        fresh.pid = pid;
+        fresh.order = [NSMutableArray arrayWithCapacity:windows.count];
+        for (BMWindow *w in windows) [fresh.order addObject:BMRefForWindow(w)];
+        BMWindowRef *targetRef = BMRefForWindow(target);
+        fresh.visited = [NSMutableArray arrayWithObject:targetRef];
+        fresh.lastActivated = targetRef;
+        fresh.updatedAt = now;
+        if (statePtr) *statePtr = fresh;
+        if (targetOut) *targetOut = target;
+        return BMCycleDecisionActivate;
+    }
+
+    BMWindow *focused = nil;
+    for (BMWindow *w in windows) {
+        if (w.focused) {
+            focused = w;
+            break;
+        }
+    }
+
+    BOOL continuing = NO;
+    if (state && state.pid == pid) {
+        NSTimeInterval elapsed = now - state.updatedAt;
+        if (elapsed >= 0 && elapsed <= BMCycleComboWindow) {
+            BOOL recent = elapsed < BMCycleRapidGrace;
+            if (focused) {
+                continuing = BMWindowMatchesRef(focused, state.lastActivated) ||
+                             (recent && BMWindowInRefs(focused, state.visited));
+            } else if (state.lastActivated && recent) {
+                continuing = YES;
+            }
+        }
+    }
+
+    if (!continuing) {
+        state = [BMAppCycleState new];
+        state.pid = pid;
+        state.order = [NSMutableArray arrayWithCapacity:windows.count];
+        for (BMWindow *w in windows) [state.order addObject:BMRefForWindow(w)];
+        state.visited = [NSMutableArray array];
+        if (focused) [state.visited addObject:BMRefForWindow(focused)];
+    } else {
+        if (focused && !BMWindowInRefs(focused, state.visited))
+            [state.visited addObject:BMRefForWindow(focused)];
+        for (BMWindow *w in windows) {
+            if (!BMWindowInRefs(w, state.order))
+                [state.order addObject:BMRefForWindow(w)];
+        }
+    }
+
+    BMWindow *nextWindow = nil;
+    for (BMWindowRef *ref in state.order) {
+        BMWindow *candidate = BMFindWindowMatchingRef(windows, ref);
+        if (candidate && !BMWindowInRefs(candidate, state.visited)) {
+            nextWindow = candidate;
+            break;
+        }
+    }
+
+    if (nextWindow) {
+        BMWindowRef *nextRef = BMRefForWindow(nextWindow);
+        [state.visited addObject:nextRef];
+        state.lastActivated = nextRef;
+        state.updatedAt = now;
+        if (statePtr) *statePtr = state;
+        if (targetOut) *targetOut = nextWindow;
+        return BMCycleDecisionActivate;
+    }
+
+    if (windows.count <= 1) {
+        if (statePtr) *statePtr = nil;
+        return BMCycleDecisionKeepFocus;
+    }
+
+    BMWindow *restart = nil;
+    BMWindowRef *focusedRef = focused ? BMRefForWindow(focused) : nil;
+    for (BMWindowRef *ref in state.order) {
+        BMWindow *candidate = BMFindWindowMatchingRef(windows, ref);
+        if (candidate && (!focusedRef || !BMWindowMatchesRef(candidate, focusedRef))) {
+            restart = candidate;
+            break;
+        }
+    }
+    if (!restart) restart = windows.firstObject;
+    BMWindowRef *restartRef = BMRefForWindow(restart);
+    state.visited = [NSMutableArray arrayWithObject:restartRef];
+    state.lastActivated = restartRef;
+    state.updatedAt = now;
+    if (statePtr) *statePtr = state;
+    if (targetOut) *targetOut = restart;
+    return BMCycleDecisionActivate;
+}
+
+static NSArray<BMWindow *> *BMAppWindows(NSRunningApplication *app, BOOL *completeOut) {
+    if (completeOut) *completeOut = NO;
+    if (!app || app.terminated || app.processIdentifier <= 0) return @[];
+    NSNumber *pidKey = @(app.processIdentifier);
+    [appSnapshots removeObjectForKey:pidKey];
+    NSArray *info = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    BMPruneKnownElements(info);
+    NSDictionary<NSNumber *, NSArray<NSDictionary *> *> *cgCandidates =
+        BMCandidateCGWindowsByPID(info, [NSSet setWithObject:pidKey]);
+    NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 0.25;
+    BOOL complete = NO;
+    NSArray<BMWindow *> *raw = BMReadApp(app, deadline, cgCandidates[pidKey], &complete);
+    if (completeOut) *completeOut = complete;
+    if (!raw.count) return @[];
+    return BMOrderWindows(raw, info, NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier);
+}
+
+static void BMActivateAppAllWindows(NSRunningApplication *app) {
+    if (!app || app.terminated) return;
+    AXUIElementRef root = BMCreateAppElement(app.processIdentifier, BMActionTimeout);
+    if (root) {
+        AXUIElementSetAttributeValue(root, kAXFrontmostAttribute, kCFBooleanTrue);
+        CFRelease(root);
+    }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [app activateWithOptions:(NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps)];
+#pragma clang diagnostic pop
+}
+
+static void BMEnsureCycleActivationObserver(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [NSWorkspace.sharedWorkspace.notificationCenter
+            addObserverForName:NSWorkspaceDidActivateApplicationNotification
+                        object:nil
+                         queue:nil
+                    usingBlock:^(NSNotification *note) {
+                        NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+                        pid_t activatedPID = app.processIdentifier;
+                        dispatch_async(BMWindowQueue(), ^{
+                            if (launcherCycle && activatedPID != launcherCycle.pid)
+                                launcherCycle = nil;
+                        });
+                    }];
+    });
+}
+
+BMAppToggleResult BMToggleAppWindows(pid_t pid) {
+    if (pid <= 0) return BMAppToggleNotRunning;
+    BMEnsureCycleActivationObserver();
+    __block BMAppToggleResult result = BMAppToggleNotRunning;
+    dispatch_sync(BMWindowQueue(), ^{
+        @autoreleasepool {
+            NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+            if (!app || app.terminated || app.activationPolicy != NSApplicationActivationPolicyRegular) {
+                if (launcherCycle.pid == pid) launcherCycle = nil;
+                result = BMAppToggleNotRunning;
+                return;
+            }
+            NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+            if (app.hidden) {
+                launcherCycle = nil;
+                [app unhide];
+                // Wait briefly for WindowServer to unhide and reattach windows to their Spaces.
+                for (int i = 0; i < 8 && app.hidden; ++i) {
+                    usleep(20000);
+                }
+                BOOL complete = NO;
+                NSArray<BMWindow *> *windows = BMAppWindows(app, &complete);
+                for (int i = 0; i < 4 && !windows.count; ++i) {
+                    usleep(25000);
+                    windows = BMAppWindows(app, &complete);
+                }
+                if (windows.count > 0) {
+                    BMWindow *first = windows.firstObject;
+                    BOOL anyVisible = NO;
+                    for (BMWindow *w in windows) {
+                        if (!w.minimized) {
+                            anyVisible = YES;
+                            break;
+                        }
+                    }
+                    if (anyVisible) BMActivateAppAllWindows(app);
+                    if (BMApplyAction(first, BMWindowActivate) || anyVisible) {
+                        BMAppCycleState *fresh = [BMAppCycleState new];
+                        fresh.pid = pid;
+                        fresh.order = [NSMutableArray arrayWithCapacity:windows.count];
+                        for (BMWindow *w in windows) [fresh.order addObject:BMRefForWindow(w)];
+                        BMWindowRef *firstRef = BMRefForWindow(first);
+                        fresh.visited = [NSMutableArray arrayWithObject:firstRef];
+                        fresh.lastActivated = firstRef;
+                        fresh.updatedAt = NSProcessInfo.processInfo.systemUptime;
+                        launcherCycle = fresh;
+                        result = BMAppToggleRestored;
+                        return;
+                    }
+                }
+                BMActivateAppAllWindows(app);
+                result = app.active ? BMAppToggleRestored : BMAppToggleBackground;
+                return;
+            }
+
+            BOOL isActive = app.active;
+            BOOL effectiveActive = isActive ||
+                (launcherCycle && launcherCycle.pid == pid && (now - launcherCycle.updatedAt) < BMCycleRapidGrace);
+            BOOL complete = NO;
+            NSArray<BMWindow *> *windows = BMAppWindows(app, &complete);
+            if (!windows.count) {
+                launcherCycle = nil;
+                if (isActive && !complete) {
+                    BMActivateAppAllWindows(app);
+                    result = BMAppToggleKept;
+                } else {
+                    result = BMAppToggleBackground;
+                }
+                return;
+            }
+
+            NSMutableArray<BMWindow *> *candidates = [windows mutableCopy];
+            while (candidates.count > 0) {
+                BMAppCycleState *nextState = launcherCycle;
+                BMWindow *target = nil;
+                BMCycleDecision decision = BMNextCycleStep(
+                    pid, effectiveActive, candidates, now, &nextState, &target);
+                switch (decision) {
+                    case BMCycleDecisionKeepFocus:
+                        launcherCycle = nil;
+                        BMActivateAppAllWindows(app);
+                        result = BMAppToggleKept;
+                        return;
+                    case BMCycleDecisionActivate:
+                        if (target && BMApplyAction(target, BMWindowActivate)) {
+                            launcherCycle = nextState;
+                            result = BMAppToggleSwitched;
+                            return;
+                        }
+                        if (target) [candidates removeObject:target];
+                        else break;
+                        break;
+                }
+            }
+
+            launcherCycle = nil;
+            result = BMAppToggleBackground;
+        }
+    });
+    return result;
 }

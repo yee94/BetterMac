@@ -20,6 +20,7 @@ import { GlassSegment } from "../ui/GlassSegment";
 import { GlassSelect } from "../ui/GlassSelect";
 import { GlassSlider } from "../ui/GlassSlider";
 import { GlassSwitch } from "../ui/GlassSwitch";
+import { MouseGesturesSection } from "../ui/MouseGesturesSection";
 import { PageHeader } from "../ui/PageHeader";
 import { SettingRow } from "../ui/SettingRow";
 
@@ -307,25 +308,10 @@ export function MouseEnhancePage() {
         </View>
       </GlassCard>
 
-      <GlassCard icon="gesture" title="Control + 右键手势" subtitle="按住 Control 和右键四向滑动，拖回起点可取消。">
-        <SettingRow
-          icon="gesture"
-          title="四向滑动"
-          description="↑ 调度中心　↓ 当前应用窗口　← 下一个桌面　→ 上一个桌面"
-          disabled={moduleDisabled()}
-          right={
-            <GlassSwitch
-              checked={m().controlRightGestures}
-              disabled={moduleDisabled()}
-              accessibilityLabel="启用 Control + 右键手势"
-              onChange={(v) => updateMouseConfig({ controlRightGestures: v })}
-            />
-          }
-        />
-      </GlassCard>
+      <MouseGesturesSection moduleDisabled={moduleDisabled()} />
 
       {/* Button mapping with side-button diagram */}
-      <GlassCard icon="mouse" title="鼠标按键映射" subtitle="自定义外接鼠标侧键与中键动作。">
+      <GlassCard icon="mouse" title="鼠标按键映射" subtitle="自定义外接鼠标侧键与中键的单击动作；若同时启用拖动手势，短按仍触发此动作。">
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="mouse-buttons"

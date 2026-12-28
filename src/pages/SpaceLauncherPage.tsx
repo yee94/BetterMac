@@ -2,7 +2,6 @@ import { Image, type KeyEvent, signal, Text, View, type ViewRef } from "nsh";
 import { GlassInput } from "../ui/GlassInput";
 import {
   ACTION_TYPE_LABELS,
-  type AlreadyFrontAction,
   config,
   formatLeaderKey,
   getModuleRuntimeState,
@@ -49,11 +48,6 @@ const LEADER_KEY_OPTIONS = [
   { value: "capsLock" as LeaderKeyKind, label: "Caps Lock" },
   { value: "rightOption" as LeaderKeyKind, label: "右 Option ⌥" },
   { value: "rightCommand" as LeaderKeyKind, label: "右 Command ⌘" },
-];
-
-const FRONT_ACTION_OPTIONS = [
-  { value: "hide" as AlreadyFrontAction, label: "隐藏并切回上一个应用" },
-  { value: "keepFocus" as AlreadyFrontAction, label: "保持当前前台" },
 ];
 
 const ACTION_TYPE_OPTIONS = [
@@ -1388,20 +1382,6 @@ export function SpaceLauncherPage() {
               </Each>
             </View>
           </If>
-
-          <GlassDivider />
-
-          <View style={{ gap: 8 }}>
-            <Text style={{ fontSize: 13, fontWeight: "500", color: pal().textPrimary }}>
-              目标应用已在最前台时
-            </Text>
-            <GlassSegment
-              value={l().alreadyFrontAction}
-              options={FRONT_ACTION_OPTIONS}
-              disabled={moduleDisabled()}
-              onChange={(action) => updateLauncherConfig({ alreadyFrontAction: action })}
-            />
-          </View>
         </View>
       </GlassCard>
 

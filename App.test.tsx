@@ -270,3 +270,43 @@ test("manages custom window layout shortcuts with compact list and inline grid e
   await app.press("删除 左 2/3");
   expect(app.shows("⌃⌥⌘/")).toBe(false);
 });
+
+test("configures mouse side-button drag gestures and migrates legacy preferences", async () => {
+  const app = await open("./App.tsx", {
+    platform: "linux",
+    modules: mockModules(true),
+    width: 1060,
+    height: 1800,
+    storage: {
+      "bettermac.config.v1": JSON.stringify({
+        mouse: { controlRightGestures: true, button4Action: "back" },
+      }),
+    },
+  });
+
+  await app.press("鼠标增强");
+  await app.waitFor("按键拖动与组合手势");
+  await app.waitFor("侧键 4（后退）");
+  await app.waitFor("⌃ + 右键");
+
+  // Add a new side-button gesture (defaults to free Button 5 without modifiers)
+  await app.press("新增手势");
+  await app.waitFor("新增拖动手势");
+  await app.press("仅左右切桌面");
+  await app.press("保存手势");
+
+  await app.waitFor("侧键 5（前进）");
+  await app.waitFor("仅左右切桌面");
+  const saved = JSON.parse(app.storage()["bettermac.config.v1"]).mouse;
+  expect(saved.dragGestures).toHaveLength(3);
+  expect(saved.dragGestures[2]).toMatchObject({
+    button: "button5",
+    axes: "horizontal",
+    modifiers: { ctrl: false, opt: false, shift: false, cmd: false },
+  });
+
+  // Delete the added gesture
+  await app.press("删除 侧键 5（前进）");
+  const afterDelete = JSON.parse(app.storage()["bettermac.config.v1"]).mouse;
+  expect(afterDelete.dragGestures).toHaveLength(2);
+});
