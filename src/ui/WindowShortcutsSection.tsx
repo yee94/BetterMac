@@ -1,4 +1,5 @@
 import { cleanup, type KeyEvent, signal, Text, View, type ViewRef } from "nsh";
+import { displayShortcutLabel, t } from "../i18n";
 import {
   config,
   type DisplayDirection,
@@ -25,46 +26,71 @@ import { Icon } from "./Icon";
 
 type ActionKind = WindowShortcutAction["type"];
 
-const ACTION_KIND_OPTIONS: readonly { value: ActionKind; label: string }[] = [
-  { value: "grid", label: "网格布局" },
-  { value: "center", label: "居中" },
-  { value: "move", label: "移动" },
-  { value: "moveDisplay", label: "跨屏" },
-  { value: "revert", label: "还原" },
-];
+function actionKindOptions(): { value: ActionKind; label: string }[] {
+  return [
+    { value: "grid", label: t("window.shortcuts.actionGrid") },
+    { value: "center", label: t("window.shortcuts.actionCenter") },
+    { value: "move", label: t("window.shortcuts.actionMove") },
+    { value: "moveDisplay", label: t("window.shortcuts.actionMoveDisplay") },
+    { value: "revert", label: t("window.shortcuts.actionRevert") },
+  ];
+}
 
-const MOVE_DIRECTION_OPTIONS: readonly { value: MoveDirection; label: string }[] = [
-  { value: "left", label: "← 向左" },
-  { value: "right", label: "→ 向右" },
-  { value: "up", label: "↑ 向上" },
-  { value: "down", label: "↓ 向下" },
-];
+function moveDirectionOptions(): { value: MoveDirection; label: string }[] {
+  return [
+    { value: "left", label: t("window.shortcuts.moveLeft") },
+    { value: "right", label: t("window.shortcuts.moveRight") },
+    { value: "up", label: t("window.shortcuts.moveUp") },
+    { value: "down", label: t("window.shortcuts.moveDown") },
+  ];
+}
 
 const MOVE_STEP_PRESETS = [40, 80, 160, 240] as const;
 
-const DISPLAY_DIRECTION_OPTIONS: readonly { value: DisplayDirection; label: string }[] = [
-  { value: "next", label: "下一个显示器" },
-  { value: "previous", label: "上一个显示器" },
-];
+function displayDirectionOptions(): { value: DisplayDirection; label: string }[] {
+  return [
+    { value: "next", label: t("window.shortcuts.nextDisplay") },
+    { value: "previous", label: t("window.shortcuts.prevDisplay") },
+  ];
+}
 
-const GRID_COL_OPTIONS = [
-  { value: "2", label: "2 列" },
-  { value: "3", label: "3 列" },
-  { value: "4", label: "4 列" },
-  { value: "6", label: "6 列" },
-  { value: "8", label: "8 列" },
-] as const;
+const GRID_COL_COUNTS = [2, 3, 4, 6, 8] as const;
+const GRID_ROW_COUNTS = [2, 3, 4, 6] as const;
 
-const GRID_ROW_OPTIONS = [
-  { value: "2", label: "2 行" },
-  { value: "3", label: "3 行" },
-  { value: "4", label: "4 行" },
-  { value: "6", label: "6 行" },
-] as const;
+function gridColOptions(): { value: string; label: string }[] {
+  return GRID_COL_COUNTS.map((count) => ({
+    value: String(count),
+    label: t("window.shortcuts.gridCols", { count }),
+  }));
+}
+
+function gridRowOptions(): { value: string; label: string }[] {
+  return GRID_ROW_COUNTS.map((count) => ({
+    value: String(count),
+    label: t("window.shortcuts.gridRows", { count }),
+  }));
+}
+
+type GridPresetLabelKey =
+  | "window.shortcuts.presetLeft"
+  | "window.shortcuts.presetRight"
+  | "window.shortcuts.presetTop"
+  | "window.shortcuts.presetBottom"
+  | "window.shortcuts.presetFull"
+  | "window.shortcuts.presetTopLeft"
+  | "window.shortcuts.presetTopRight"
+  | "window.shortcuts.presetBottomLeft"
+  | "window.shortcuts.presetBottomRight"
+  | "window.shortcuts.presetLeftThird"
+  | "window.shortcuts.presetCenterThird"
+  | "window.shortcuts.presetRightThird"
+  | "window.shortcuts.presetLeftTwoThirds"
+  | "window.shortcuts.presetCenterTwoThirds"
+  | "window.shortcuts.presetRightTwoThirds";
 
 interface GridPreset {
   id: string;
-  label: string;
+  labelKey: GridPresetLabelKey;
   columns: number;
   rows: number;
   x: number;
@@ -74,21 +100,21 @@ interface GridPreset {
 }
 
 const GRID_PRESETS: readonly GridPreset[] = [
-  { id: "left", label: "左半屏", columns: 6, rows: 4, x: 0, y: 0, width: 3, height: 4 },
-  { id: "right", label: "右半屏", columns: 6, rows: 4, x: 3, y: 0, width: 3, height: 4 },
-  { id: "top", label: "上半屏", columns: 6, rows: 4, x: 0, y: 0, width: 6, height: 2 },
-  { id: "bottom", label: "下半屏", columns: 6, rows: 4, x: 0, y: 2, width: 6, height: 2 },
-  { id: "full", label: "铺满屏幕", columns: 6, rows: 4, x: 0, y: 0, width: 6, height: 4 },
-  { id: "tl", label: "左上", columns: 6, rows: 4, x: 0, y: 0, width: 3, height: 2 },
-  { id: "tr", label: "右上", columns: 6, rows: 4, x: 3, y: 0, width: 3, height: 2 },
-  { id: "bl", label: "左下", columns: 6, rows: 4, x: 0, y: 2, width: 3, height: 2 },
-  { id: "br", label: "右下", columns: 6, rows: 4, x: 3, y: 2, width: 3, height: 2 },
-  { id: "t1", label: "左 1/3", columns: 6, rows: 4, x: 0, y: 0, width: 2, height: 4 },
-  { id: "t2", label: "中 1/3", columns: 6, rows: 4, x: 2, y: 0, width: 2, height: 4 },
-  { id: "t3", label: "右 1/3", columns: 6, rows: 4, x: 4, y: 0, width: 2, height: 4 },
-  { id: "l23", label: "左 2/3", columns: 6, rows: 4, x: 0, y: 0, width: 4, height: 4 },
-  { id: "c23", label: "居中 2/3", columns: 6, rows: 4, x: 1, y: 0, width: 4, height: 4 },
-  { id: "r23", label: "右 2/3", columns: 6, rows: 4, x: 2, y: 0, width: 4, height: 4 },
+  { id: "left", labelKey: "window.shortcuts.presetLeft", columns: 6, rows: 4, x: 0, y: 0, width: 3, height: 4 },
+  { id: "right", labelKey: "window.shortcuts.presetRight", columns: 6, rows: 4, x: 3, y: 0, width: 3, height: 4 },
+  { id: "top", labelKey: "window.shortcuts.presetTop", columns: 6, rows: 4, x: 0, y: 0, width: 6, height: 2 },
+  { id: "bottom", labelKey: "window.shortcuts.presetBottom", columns: 6, rows: 4, x: 0, y: 2, width: 6, height: 2 },
+  { id: "full", labelKey: "window.shortcuts.presetFull", columns: 6, rows: 4, x: 0, y: 0, width: 6, height: 4 },
+  { id: "tl", labelKey: "window.shortcuts.presetTopLeft", columns: 6, rows: 4, x: 0, y: 0, width: 3, height: 2 },
+  { id: "tr", labelKey: "window.shortcuts.presetTopRight", columns: 6, rows: 4, x: 3, y: 0, width: 3, height: 2 },
+  { id: "bl", labelKey: "window.shortcuts.presetBottomLeft", columns: 6, rows: 4, x: 0, y: 2, width: 3, height: 2 },
+  { id: "br", labelKey: "window.shortcuts.presetBottomRight", columns: 6, rows: 4, x: 3, y: 2, width: 3, height: 2 },
+  { id: "t1", labelKey: "window.shortcuts.presetLeftThird", columns: 6, rows: 4, x: 0, y: 0, width: 2, height: 4 },
+  { id: "t2", labelKey: "window.shortcuts.presetCenterThird", columns: 6, rows: 4, x: 2, y: 0, width: 2, height: 4 },
+  { id: "t3", labelKey: "window.shortcuts.presetRightThird", columns: 6, rows: 4, x: 4, y: 0, width: 2, height: 4 },
+  { id: "l23", labelKey: "window.shortcuts.presetLeftTwoThirds", columns: 6, rows: 4, x: 0, y: 0, width: 4, height: 4 },
+  { id: "c23", labelKey: "window.shortcuts.presetCenterTwoThirds", columns: 6, rows: 4, x: 1, y: 0, width: 4, height: 4 },
+  { id: "r23", labelKey: "window.shortcuts.presetRightTwoThirds", columns: 6, rows: 4, x: 2, y: 0, width: 4, height: 4 },
 ];
 
 const CODE_TO_CANONICAL_KEY: Record<string, string> = {
@@ -190,24 +216,32 @@ function suggestActionLabel(action: WindowShortcutAction): string {
           p.columns * action.width === action.columns * p.width &&
           p.rows * action.height === action.rows * p.height,
       );
-      if (matched) return matched.label;
-      return `自定义网格 (${action.columns}×${action.rows})`;
+      if (matched) return t(matched.labelKey);
+      return t("window.shortcuts.suggestCustomGrid", {
+        cols: action.columns,
+        rows: action.rows,
+      });
     }
     case "center":
-      return "居中";
+      return t("window.shortcuts.suggestCenter");
     case "move": {
-      const dirLabel: Record<MoveDirection, string> = {
-        left: "左移",
-        right: "右移",
-        up: "上移",
-        down: "下移",
-      };
-      return `${dirLabel[action.direction]} ${action.step} pt`;
+      switch (action.direction) {
+        case "left":
+          return t("window.shortcuts.suggestMoveLeft", { step: action.step });
+        case "right":
+          return t("window.shortcuts.suggestMoveRight", { step: action.step });
+        case "up":
+          return t("window.shortcuts.suggestMoveUp", { step: action.step });
+        case "down":
+          return t("window.shortcuts.suggestMoveDown", { step: action.step });
+      }
     }
     case "moveDisplay":
-      return action.direction === "next" ? "移到下一显示器" : "移到上一显示器";
+      return action.direction === "next"
+        ? t("window.shortcuts.suggestNextDisplay")
+        : t("window.shortcuts.suggestPrevDisplay");
     case "revert":
-      return "还原窗口位置";
+      return t("window.shortcuts.suggestRevert");
   }
 }
 
@@ -291,14 +325,14 @@ function ShortcutRecorder(props: {
 }) {
   const pal = () => usePalette();
   const recording = signal(false);
-  const hint = signal<string | null>(null);
+  const needModifierHint = signal(false);
   let recorder!: ViewRef;
 
   const setArmed = (next: boolean) => {
     recording.set(next);
     setShortcutRecording(next);
     if (!next) {
-      hint.set(null);
+      needModifierHint.set(false);
     }
   };
 
@@ -318,7 +352,7 @@ function ShortcutRecorder(props: {
     const canonical = normalizeRecordedKey(event);
     if (!canonical) return;
     if (!control && !alt && !platform) {
-      hint.set("请至少配合 ⌃ / ⌥ / ⌘ 中的一个修饰键");
+      needModifierHint.set(true);
       return;
     }
     props.onChange(
@@ -334,7 +368,7 @@ function ShortcutRecorder(props: {
     <View style={{ gap: 6 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
         <Text style={{ fontSize: 12.5, fontWeight: "500", color: pal().textSecondary }}>
-          快捷键
+          {t("window.shortcuts.recorderLabel")}
         </Text>
         <View
           ref={recorder}
@@ -346,13 +380,13 @@ function ShortcutRecorder(props: {
           <GlassButton
             label={
               recording()
-                ? "请按下组合键，Esc 取消"
+                ? t("window.shortcuts.recorderArmed")
                 : formatted()
-                  ? `${formatted()}  ·  点击录入`
-                  : "点击录入快捷键"
+                  ? t("window.shortcuts.recorderClickToRecord", { shortcut: formatted() })
+                  : t("window.shortcuts.recorderEmpty")
             }
             variant={recording() ? "primary" : "glass"}
-            accessibilityLabel="录入窗口快捷键"
+            accessibilityLabel={t("window.shortcuts.recorderA11y")}
             onPress={() => {
               recorder.focus();
               setArmed(!recording());
@@ -361,12 +395,17 @@ function ShortcutRecorder(props: {
         </View>
       </View>
 
-      <If when={Boolean(hint())}>
-        <Text style={{ fontSize: 12, color: pal().warning }}>{hint()!}</Text>
+      <If when={needModifierHint()}>
+        <Text style={{ fontSize: 12, color: pal().warning }}>
+          {t("window.shortcuts.recorderNeedModifier")}
+        </Text>
       </If>
       <If when={Boolean(props.conflictLabel)}>
         <Text style={{ fontSize: 12, color: pal().warning }}>
-          {`${formatted()} 已用于「${props.conflictLabel}」，请换一个组合键`}
+          {t("window.shortcuts.conflictWarning", {
+            shortcut: formatted(),
+            label: props.conflictLabel!,
+          })}
         </Text>
       </If>
     </View>
@@ -443,24 +482,27 @@ function GridRegionPicker(props: {
       {/* Quick preset chips */}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         <Each of={GRID_PRESETS} key={(p) => p.id}>
-          {(preset) => (
-            <GlassButton
-              compact
-              label={preset().label}
-              variant={isPresetActive(preset()) ? "primary" : "glass"}
-              accessibilityLabel={`预设 ${preset().label}`}
-              onPress={() =>
-                props.onChange({
-                  columns: preset().columns,
-                  rows: preset().rows,
-                  x: preset().x,
-                  y: preset().y,
-                  width: preset().width,
-                  height: preset().height,
-                })
-              }
-            />
-          )}
+          {(preset) => {
+            const presetLabel = () => t(preset().labelKey);
+            return (
+              <GlassButton
+                compact
+                label={presetLabel()}
+                variant={isPresetActive(preset()) ? "primary" : "glass"}
+                accessibilityLabel={t("window.shortcuts.presetA11y", { label: presetLabel() })}
+                onPress={() =>
+                  props.onChange({
+                    columns: preset().columns,
+                    rows: preset().rows,
+                    x: preset().x,
+                    y: preset().y,
+                    width: preset().width,
+                    height: preset().height,
+                  })
+                }
+              />
+            );
+          }}
         </Each>
       </View>
 
@@ -485,22 +527,22 @@ function GridRegionPicker(props: {
           }}
         >
           <Text style={{ fontSize: 12, fontWeight: "500", color: pal().textSecondary }}>
-            点选或拖选网格区域
+            {t("window.shortcuts.gridPickerHint")}
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <GlassSelect
               value={String(props.columns)}
-              options={GRID_COL_OPTIONS}
+              options={gridColOptions()}
               width={78}
-              accessibilityLabel="网格列数"
+              accessibilityLabel={t("window.shortcuts.gridColsA11y")}
               onChange={(val) => handleGridResize(Number(val), props.rows)}
             />
             <Text style={{ fontSize: 12, color: pal().textMuted }}>×</Text>
             <GlassSelect
               value={String(props.rows)}
-              options={GRID_ROW_OPTIONS}
+              options={gridRowOptions()}
               width={78}
-              accessibilityLabel="网格行数"
+              accessibilityLabel={t("window.shortcuts.gridRowsA11y")}
               onChange={(val) => handleGridResize(props.columns, Number(val))}
             />
           </View>
@@ -530,7 +572,10 @@ function GridRegionPicker(props: {
                     const active = () => isSelected(col(), row());
                     return (
                       <View
-                        accessibilityLabel={`网格 ${col() + 1},${row() + 1}`}
+                        accessibilityLabel={t("window.shortcuts.gridCellA11y", {
+                          col: col() + 1,
+                          row: row() + 1,
+                        })}
                         onPressDown={() => {
                           dragging.set(true);
                           anchor.set({ col: col(), row: row() });
@@ -601,14 +646,15 @@ export function WindowShortcutsSection(props: { moduleDisabled: boolean }) {
     config().window.switcherEnabled && mods.cmd && !mods.ctrl && !mods.opt &&
     (key === "Tab" || key === "Grave");
 
-  const conflictingShortcut = () => {
+  const conflictingShortcutLabel = (): string | undefined => {
     const key = draftKey();
     const mods = draftModifiers();
     if (!key) return undefined;
-    if (reservedForSwitcher(mods, key)) return { label: "窗口切换" };
-    return shortcuts().find(
+    if (reservedForSwitcher(mods, key)) return t("window.preview.switcherTitle");
+    const match = shortcuts().find(
       (s) => s.id !== editingId() && shortcutChordEqual(s, { modifiers: mods, key }),
     );
+    return match ? displayShortcutLabel(match) : undefined;
   };
 
   const hasValidModifier = () => {
@@ -616,7 +662,7 @@ export function WindowShortcutsSection(props: { moduleDisabled: boolean }) {
     return m.ctrl || m.opt || m.cmd;
   };
 
-  const canSubmit = () => Boolean(draftKey()) && hasValidModifier() && !conflictingShortcut();
+  const canSubmit = () => Boolean(draftKey()) && hasValidModifier() && !conflictingShortcutLabel();
 
   const openAdd = () => {
     animateSectionLayout();
@@ -642,7 +688,7 @@ export function WindowShortcutsSection(props: { moduleDisabled: boolean }) {
   const openEdit = (item: WindowShortcut) => {
     animateSectionLayout();
     editingId.set(item.id);
-    draftLabel.set(item.label);
+    draftLabel.set(displayShortcutLabel(item));
     draftModifiers.set({ ...item.modifiers });
     draftKey.set(item.key);
     draftKind.set(item.action.type);
@@ -705,20 +751,26 @@ export function WindowShortcutsSection(props: { moduleDisabled: boolean }) {
   return (
     <GlassCard
       icon="keyboard"
-      title="窗口快捷键"
-      subtitle="按快捷键将当前窗口快速分屏、居中、跨屏或微调位置，可按需逐项添加。"
-      badge={`${enabledCount()} 项`}
+      title={t("window.shortcuts.title")}
+      subtitle={t("window.shortcuts.subtitle")}
+      badge={t("common.itemsCount", { count: enabledCount() })}
       badgeTone="accent"
       headerRight={
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           <GlassSwitch
             checked={w().shortcutsEnabled}
             disabled={props.moduleDisabled}
-            accessibilityLabel="启用窗口快捷键"
+            accessibilityLabel={t("window.shortcuts.enableA11y")}
             onChange={(shortcutsEnabled) => updateWindowConfig({ shortcutsEnabled })}
           />
           <GlassButton
-            label={editorOpen() ? (editingId() ? "取消编辑" : "取消新增") : "新增快捷键"}
+            label={
+              editorOpen()
+                ? editingId()
+                  ? t("common.cancelEdit")
+                  : t("common.cancelAdd")
+                : t("window.shortcuts.addButton")
+            }
             variant={editorOpen() ? "subtle" : "primary"}
             compact
             disabled={sectionDisabled()}
@@ -742,13 +794,15 @@ export function WindowShortcutsSection(props: { moduleDisabled: boolean }) {
             }}
           >
             <Text style={{ fontSize: 13, fontWeight: "600", color: pal().textPrimary }}>
-              {editingId() ? "编辑窗口快捷键" : "添加窗口快捷键"}
+              {editingId()
+                ? t("window.shortcuts.editDrawerTitle")
+                : t("window.shortcuts.addDrawerTitle")}
             </Text>
 
             <ShortcutRecorder
               modifiers={draftModifiers()}
               keyName={draftKey()}
-              conflictLabel={conflictingShortcut()?.label}
+              conflictLabel={conflictingShortcutLabel()}
               onChange={(mods, keyName) => {
                 draftModifiers.set(mods);
                 draftKey.set(keyName);
@@ -757,7 +811,7 @@ export function WindowShortcutsSection(props: { moduleDisabled: boolean }) {
 
             <GlassSegment
               value={draftKind()}
-              options={ACTION_KIND_OPTIONS}
+              options={actionKindOptions()}
               onChange={(kind) => {
                 animateSectionLayout();
                 draftKind.set(kind);
@@ -780,11 +834,13 @@ export function WindowShortcutsSection(props: { moduleDisabled: boolean }) {
               <View style={{ gap: 10 }}>
                 <GlassSegment
                   value={draftMoveDir()}
-                  options={MOVE_DIRECTION_OPTIONS}
+                  options={moveDirectionOptions()}
                   onChange={(dir) => draftMoveDir.set(dir)}
                 />
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Text style={{ fontSize: 12, color: pal().textSecondary }}>移动距离</Text>
+                  <Text style={{ fontSize: 12, color: pal().textSecondary }}>
+                    {t("window.shortcuts.moveStepLabel")}
+                  </Text>
                   <Each of={MOVE_STEP_PRESETS}>
                     {(step) => (
                       <GlassButton
@@ -802,7 +858,7 @@ export function WindowShortcutsSection(props: { moduleDisabled: boolean }) {
             <If when={draftKind() === "moveDisplay"}>
               <GlassSegment
                 value={draftDisplayDir()}
-                options={DISPLAY_DIRECTION_OPTIONS}
+                options={displayDirectionOptions()}
                 onChange={(dir) => draftDisplayDir.set(dir)}
               />
             </If>
@@ -810,12 +866,18 @@ export function WindowShortcutsSection(props: { moduleDisabled: boolean }) {
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               <GlassInput
                 value={draftLabel()}
-                placeholder={`名称（留空自动命名为「${suggestActionLabel(currentDraftAction())}」）`}
+                placeholder={t("window.shortcuts.namePlaceholder", {
+                  suggested: suggestActionLabel(currentDraftAction()),
+                })}
                 onChange={(v) => draftLabel.set(v)}
                 flex={1}
               />
               <GlassButton
-                label={editingId() ? "更新快捷键" : "保存快捷键"}
+                label={
+                  editingId()
+                    ? t("window.shortcuts.updateButton")
+                    : t("window.shortcuts.saveButton")
+                }
                 variant="primary"
                 compact
                 disabled={!canSubmit()}
@@ -843,108 +905,113 @@ export function WindowShortcutsSection(props: { moduleDisabled: boolean }) {
               }}
             >
               <Text style={{ fontSize: 13, fontWeight: "600", color: pal().textPrimary }}>
-                暂无窗口快捷键
+                {t("window.shortcuts.emptyTitle")}
               </Text>
               <Text style={{ fontSize: 12, color: pal().textSecondary }}>
-                点击右上角「新增快捷键」按需添加。
+                {t("window.shortcuts.emptySubtitle")}
               </Text>
             </View>
           }
         >
           <View style={{ gap: 7 }}>
             <Each of={shortcuts()} key={(s) => s.id}>
-              {(item) => (
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 12,
-                    paddingHorizontal: 12,
-                    paddingVertical: 9,
-                    borderRadius: 13,
-                    borderCurve: "continuous",
-                    backgroundColor: pal().controlBg,
-                    borderWidth: 0.5,
-                    borderColor:
-                      editingId() === item().id ? pal().accentBorder : pal().controlBorder,
-                    opacity: sectionDisabled() || !item().enabled ? 0.52 : 1,
-                  }}
-                >
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
-                    <ActionThumbnail action={item().action} />
-                    <Text
-                      style={{
-                        fontSize: 13.5,
-                        fontWeight: "600",
-                        color: pal().textPrimary,
-                        numberOfLines: 1,
-                        flex: 1,
-                      }}
-                    >
-                      {item().label}
-                    </Text>
-                  </View>
-
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-                    <If when={item().enabled && reservedForSwitcher(item().modifiers, item().key)}>
-                      <Text style={{ fontSize: 12, color: pal().warning }}>窗口切换占用</Text>
-                    </If>
-                    <View
-                      style={{
-                        paddingHorizontal: 9,
-                        height: 26,
-                        borderRadius: 8,
-                        borderCurve: "continuous",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        backgroundColor: pal().segmentWellBg,
-                        borderWidth: 0.5,
-                        borderColor: pal().controlBorder,
-                      }}
-                    >
+              {(item) => {
+                const itemLabel = () => displayShortcutLabel(item());
+                return (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      paddingHorizontal: 12,
+                      paddingVertical: 9,
+                      borderRadius: 13,
+                      borderCurve: "continuous",
+                      backgroundColor: pal().controlBg,
+                      borderWidth: 0.5,
+                      borderColor:
+                        editingId() === item().id ? pal().accentBorder : pal().controlBorder,
+                      opacity: sectionDisabled() || !item().enabled ? 0.52 : 1,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
+                      <ActionThumbnail action={item().action} />
                       <Text
                         style={{
-                          fontSize: 12,
+                          fontSize: 13.5,
                           fontWeight: "600",
                           color: pal().textPrimary,
+                          numberOfLines: 1,
+                          flex: 1,
                         }}
                       >
-                        {formatWindowShortcut(item().modifiers, item().key)}
+                        {itemLabel()}
                       </Text>
                     </View>
 
-                    <GlassButton
-                      compact
-                      label="编辑"
-                      symbol="pencil"
-                      style={{ width: 32 }}
-                      variant={editingId() === item().id ? "primary" : "glass"}
-                      disabled={sectionDisabled()}
-                      onPress={() => openEdit(item())}
-                      accessibilityLabel={`编辑 ${item().label}`}
-                    />
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                      <If when={item().enabled && reservedForSwitcher(item().modifiers, item().key)}>
+                        <Text style={{ fontSize: 12, color: pal().warning }}>
+                          {t("window.shortcuts.reservedBySwitcher")}
+                        </Text>
+                      </If>
+                      <View
+                        style={{
+                          paddingHorizontal: 9,
+                          height: 26,
+                          borderRadius: 8,
+                          borderCurve: "continuous",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor: pal().segmentWellBg,
+                          borderWidth: 0.5,
+                          borderColor: pal().controlBorder,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: "600",
+                            color: pal().textPrimary,
+                          }}
+                        >
+                          {formatWindowShortcut(item().modifiers, item().key)}
+                        </Text>
+                      </View>
 
-                    <GlassSwitch
-                      checked={item().enabled}
-                      disabled={sectionDisabled()}
-                      accessibilityLabel={`启用 ${item().label}`}
-                      onChange={(checked) => toggleWindowShortcut(item().id, checked)}
-                    />
+                      <GlassButton
+                        compact
+                        label={t("common.edit")}
+                        symbol="pencil"
+                        style={{ width: 32 }}
+                        variant={editingId() === item().id ? "primary" : "glass"}
+                        disabled={sectionDisabled()}
+                        onPress={() => openEdit(item())}
+                        accessibilityLabel={t("common.editTarget", { label: itemLabel() })}
+                      />
 
-                    <GlassButton
-                      compact
-                      label="删除"
-                      symbol="trash"
-                      variant="danger"
-                      style={{ width: 32 }}
-                      disabled={sectionDisabled()}
-                      onPress={() => handleRemove(item().id)}
-                      accessibilityLabel={`删除 ${item().label}`}
-                    />
+                      <GlassSwitch
+                        checked={item().enabled}
+                        disabled={sectionDisabled()}
+                        accessibilityLabel={t("common.enableTarget", { label: itemLabel() })}
+                        onChange={(checked) => toggleWindowShortcut(item().id, checked)}
+                      />
+
+                      <GlassButton
+                        compact
+                        label={t("common.delete")}
+                        symbol="trash"
+                        variant="danger"
+                        style={{ width: 32 }}
+                        disabled={sectionDisabled()}
+                        onPress={() => handleRemove(item().id)}
+                        accessibilityLabel={t("common.deleteTarget", { label: itemLabel() })}
+                      />
+                    </View>
                   </View>
-                </View>
-              )}
+                );
+              }}
             </Each>
           </View>
         </If>

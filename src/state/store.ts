@@ -1,5 +1,6 @@
 import { computed, signal, Storage } from "nsh";
 import { BetterMacEngine } from "bettermac-native";
+import { t } from "../i18n";
 
 export interface ModifierMask {
   ctrl: boolean;
@@ -1279,25 +1280,25 @@ export function modifiersEqual(a: ModifierMask, b: ModifierMask): boolean {
   return a.ctrl === b.ctrl && a.cmd === b.cmd && a.opt === b.opt && a.shift === b.shift;
 }
 
-export function formatModifiers(mask: ModifierMask, emptyLabel = "未设置"): string {
+export function formatModifiers(mask: ModifierMask, emptyLabel?: string): string {
   const parts: string[] = [];
   if (mask.ctrl) parts.push("⌃");
   if (mask.opt) parts.push("⌥");
   if (mask.shift) parts.push("⇧");
   if (mask.cmd) parts.push("⌘");
-  return parts.length > 0 ? parts.join(" + ") : emptyLabel;
+  return parts.length > 0 ? parts.join(" + ") : (emptyLabel ?? t("common.notSet"));
 }
 
 export function formatMouseGestureButton(button: MouseGestureButton): string {
   switch (button) {
     case "button4":
-      return "侧键 4（后退）";
+      return t("mouse.gestures.button4");
     case "button5":
-      return "侧键 5（前进）";
+      return t("mouse.gestures.button5");
     case "middle":
-      return "中键";
+      return t("mouse.gestures.middle");
     case "right":
-      return "右键";
+      return t("mouse.gestures.right");
   }
 }
 
@@ -1317,11 +1318,11 @@ export function formatMouseGestureTrigger(
 export function formatGestureAxes(axes: GestureAxes): string {
   switch (axes) {
     case "both":
-      return "四向滑动";
+      return t("mouse.gestures.axesBoth");
     case "horizontal":
-      return "仅左右切桌面";
+      return t("mouse.gestures.axesHorizontal");
     case "vertical":
-      return "仅上下调度中心";
+      return t("mouse.gestures.axesVertical");
   }
 }
 
@@ -1381,32 +1382,36 @@ export function shortcutChordEqual(
 export function formatLeaderKey(kind: LeaderKeyKind): string {
   switch (kind) {
     case "space":
-      return "Space 空格";
+      return t("launcher.leaderSpace");
     case "capsLock":
-      return "Caps Lock";
+      return t("launcher.leaderCapsLock");
     case "rightOption":
-      return "右 Option ⌥";
+      return t("launcher.leaderRightOption");
     case "rightCommand":
-      return "右 Command ⌘";
+      return t("launcher.leaderRightCommand");
   }
 }
 
-export const BUTTON_ACTION_OPTIONS: { value: MouseButtonAction; label: string }[] = [
-  { value: "default", label: "系统默认" },
-  { value: "back", label: "通用后退 (⌘[)" },
-  { value: "forward", label: "通用前进 (⌘])" },
-  { value: "missionControl", label: "调度中心" },
-  { value: "spaceLeft", label: "左侧桌面空间" },
-  { value: "spaceRight", label: "右侧桌面空间" },
-  { value: "appExpose", label: "应用窗口 Exposé" },
-  { value: "showDesktop", label: "显示桌面" },
-  { value: "disabled", label: "禁用此按键" },
-];
+export function getMouseButtonActionOptions(): { value: MouseButtonAction; label: string }[] {
+  return [
+    { value: "default", label: t("mouse.actionDefault") },
+    { value: "back", label: t("mouse.actionBack") },
+    { value: "forward", label: t("mouse.actionForward") },
+    { value: "missionControl", label: t("mouse.actionMissionControl") },
+    { value: "spaceLeft", label: t("mouse.actionSpaceLeft") },
+    { value: "spaceRight", label: t("mouse.actionSpaceRight") },
+    { value: "appExpose", label: t("mouse.actionAppExpose") },
+    { value: "showDesktop", label: t("mouse.actionShowDesktop") },
+    { value: "disabled", label: t("mouse.actionDisabled") },
+  ];
+}
 
-export const ACTION_TYPE_LABELS: Record<LauncherActionType, string> = {
-  app: "应用",
-  url: "网页",
-  folder: "目录",
-  command: "命令",
-  group: "分组",
-};
+export function getLauncherTypeLabels(): Record<LauncherActionType, string> {
+  return {
+    app: t("launcher.typeApp"),
+    url: t("launcher.typeUrl"),
+    folder: t("launcher.typeFolder"),
+    command: t("launcher.typeCommand"),
+    group: t("launcher.typeGroup"),
+  };
+}

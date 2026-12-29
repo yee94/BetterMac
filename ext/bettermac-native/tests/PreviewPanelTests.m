@@ -50,6 +50,16 @@ static NSButton *button(NSView *view, NSString *label) {
     return nil;
 }
 
+static NSTextField *textField(NSView *view, NSString *text) {
+    if ([view isKindOfClass:NSTextField.class] && [[(NSTextField *)view stringValue] isEqual:text])
+        return (NSTextField *)view;
+    for (NSView *child in view.subviews) {
+        NSTextField *found = textField(child, text);
+        if (found) return found;
+    }
+    return nil;
+}
+
 static BOOL showsImage(NSView *view, NSImage *image) {
     if ([view isKindOfClass:NSImageView.class] && [(NSImageView *)view image] == image) return YES;
     for (NSView *child in view.subviews) if (showsImage(child, image)) return YES;
@@ -245,6 +255,37 @@ int main(void) {
         [shown sendEvent:down];
         assert(performed == a && performedAction == BMWindowClose);
         assert(!shown.visible);
+
+        // Switching preview strings must refresh minimized badges, untitled fallbacks,
+        // and hover control labels even on a panel with previously cached tiles.
+        BMSetPreviewStrings("Minimized", "Untitled Window", "Close Window", "Minimize");
+        BMSetPreviewStrings(NULL, "", NULL, NULL);
+        BMWindow *untitledMinimized = [BMWindow new];
+        untitledMinimized.title = @"";
+        untitledMinimized.minimized = YES;
+        BMWindow *untitledNormal = [BMWindow new];
+        untitledNormal.title = @"";
+        [panel presentWindows:@[untitledMinimized, untitledNormal] selected:0 screen:screen dockIcon:NSZeroRect thumbnails:YES];
+        NSButton *minActivate = button(panel.contentView, @"Untitled Window");
+        assert(minActivate && textField(panel.contentView, @"Minimized") && !textField(panel.contentView, @"已最小化"));
+        [panel sendEvent:mouse(minActivate, NSEventTypeMouseMoved)];
+        assert(button(minActivate.superview, @"Close Window") && !button(minActivate.superview, @"关闭窗口"));
+        assert(!button(minActivate.superview, @"Minimize"));
+        NSButton *normalActivate = nil;
+        for (NSView *child in minActivate.superview.superview.subviews) {
+            if (child == minActivate.superview) continue;
+            normalActivate = button(child, @"Untitled Window");
+            if (normalActivate) break;
+        }
+        assert(normalActivate);
+        [panel sendEvent:mouse(normalActivate, NSEventTypeMouseMoved)];
+        NSButton *localizedClose = button(normalActivate.superview, @"Close Window");
+        NSButton *localizedMinimize = button(normalActivate.superview, @"Minimize");
+        assert(localizedClose && localizedMinimize && !localizedClose.hidden && !localizedMinimize.hidden);
+        assert(!button(normalActivate.superview, @"关闭窗口") && !button(normalActivate.superview, @"最小化"));
+        [panel orderOut:nil];
+        BMSetPreviewStrings("已最小化", "未命名窗口", "关闭窗口", "最小化");
+
         puts("Preview panel mouse tests passed");
     }
 }

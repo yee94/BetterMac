@@ -1,4 +1,5 @@
 import { Text, View } from "nsh";
+import { t } from "../i18n";
 import { GlassButton } from "./GlassButton";
 import { formatModifiers, type ModifierMask } from "../state/store";
 import { supportsLiquidGlass, usePalette } from "../theme/tokens";
@@ -64,7 +65,7 @@ export function ModifierPicker(props: ModifierPickerProps) {
           }}
         >
           <Text style={{ fontSize: 11.5, fontWeight: "600", color: pal().accent }}>
-            {formatModifiers(props.value, props.emptyLabel ?? (props.allowEmpty ? "无修饰键" : "未设置"))}
+            {formatModifiers(props.value, props.emptyLabel ?? (props.allowEmpty ? t("common.noModifier") : t("common.notSet")))}
           </Text>
         </View>
       </View>

@@ -1,4 +1,5 @@
 import { Image, Text, View } from "nsh";
+import { t } from "../i18n";
 import { GlassButton } from "./GlassButton";
 import brandIconImg from "../../assets/artwork/brand-icon.png";
 import { usePalette } from "../theme/tokens";
@@ -58,10 +59,10 @@ export function PageHeader(props: PageHeaderProps) {
   const pal = () => usePalette();
 
   const runtimeState = (): ModuleRuntimeState => {
-    const t = props.toggle;
-    if (!t) return "off";
-    if (t.runtimeState) return t.runtimeState;
-    return t.checked && !t.disabled ? "active" : "off";
+    const toggle = props.toggle;
+    if (!toggle) return "off";
+    if (toggle.runtimeState) return toggle.runtimeState;
+    return toggle.checked && !toggle.disabled ? "active" : "off";
   };
 
   return (
@@ -116,7 +117,7 @@ export function PageHeader(props: PageHeaderProps) {
                 }}
               />
               <Text style={{ fontSize: 11.5, fontWeight: "600", color: pal().warning }}>
-                待授权
+                {t("common.pendingAuth")}
               </Text>
             </View>
           </If>
@@ -124,9 +125,9 @@ export function PageHeader(props: PageHeaderProps) {
           <If when={runtimeState() === "needsAuth" && Boolean(props.toggle?.onRequestAuth)}>
             <GlassButton
               compact
-              label="前往授权"
+              label={t("common.goToAuthorize")}
               onPress={() => props.toggle?.onRequestAuth?.()}
-              accessibilityLabel="请求系统授权"
+              accessibilityLabel={t("common.requestSystemPermission")}
             />
           </If>
 

@@ -8,6 +8,7 @@
 mod config;
 mod debounce;
 mod geometry;
+mod i18n;
 mod launcher;
 mod smooth;
 mod window_shortcuts;
@@ -225,14 +226,24 @@ impl BetterMacEngine {
         serde_json::to_string(&apps).unwrap_or_else(|_| "[]".to_owned())
     }
 
+    /// Update localized strings used by native dialogs, error messages, and window previews.
+    pub fn set_localized_strings_json(strings_json: String) {
+        let strings = i18n::update_from_json(&strings_json);
+        #[cfg(target_os = "macos")]
+        macos::preview::set_preview_strings(&strings);
+        #[cfg(not(target_os = "macos"))]
+        let _ = strings;
+    }
+
     /// Select a single application for a launcher binding. Cancellation returns JSON null.
     pub async fn pick_application_json() -> Result<String, String> {
         use nsh_core::file_dialog::{FileFilter, OpenDialog};
+        let strings = i18n::current();
         let dialog = OpenDialog::files()
             .directory("/Applications")
-            .title("选择应用")
-            .button_label("选择")
-            .filter(FileFilter::new("应用程序", ["app"]));
+            .title(strings.picker_title)
+            .button_label(strings.picker_button)
+            .filter(FileFilter::new(strings.picker_filter_apps, ["app"]));
         let Some(paths) = pick_paths(dialog).await? else {
             return Ok("null".into());
         };
@@ -241,11 +252,18 @@ impl BetterMacEngine {
         };
         #[cfg(target_os = "macos")]
         return blocking(move || {
-            let app = macos::accessibility::launcher_app_info(&path).ok_or("无效的应用程序")?;
+            let app = macos::accessibility::launcher_app_info(&path)
+                .ok_or(strings.invalid_app_error)?;
             serde_json::to_string(&app).map_err(|err| err.to_string())
-        }).await.map_err(|err| err.to_string())?;
+        })
+        .await
+        .map_err(|err| err.to_string())?;
         #[cfg(not(target_os = "macos"))]
-        Err(format!("不支持的应用路径 {}", path.display()))
+        Err(format!(
+            "{} {}",
+            strings.unsupported_app_path_prefix,
+            path.display()
+        ))
     }
 
     /// Dynamically toggle the macOS Dock icon (`Regular` when settings window is open, `Accessory` when hidden).
@@ -296,7 +314,7 @@ fn apply_config_impl(cfg: EngineConfig) -> EngineStatus {
             debounced_clicks: 0,
             button_remaps_count: 0,
             launcher_triggers_count: 0,
-            last_error: Some("BetterMac 原生引擎仅支持 macOS".to_owned()),
+            last_error: Some(i18n::current().mac_os_only_error),
         }
     }
 }
@@ -324,7 +342,7 @@ fn get_status_impl() -> EngineStatus {
             debounced_clicks: 0,
             button_remaps_count: 0,
             launcher_triggers_count: 0,
-            last_error: Some("BetterMac 原生引擎仅支持 macOS".to_owned()),
+            last_error: Some(i18n::current().mac_os_only_error),
         }
     }
 }

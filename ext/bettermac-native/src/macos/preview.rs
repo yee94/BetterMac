@@ -8,6 +8,31 @@ unsafe extern "C" {
     fn BMPreviewKey(code: u16, reverse: bool);
     fn BMPreviewFinish(commit: bool);
     fn BMPreviewPointer(kind: CGEventType, x: f64, y: f64);
+    fn BMSetPreviewStrings(
+        minimized: *const std::ffi::c_char,
+        untitled: *const std::ffi::c_char,
+        close_label: *const std::ffi::c_char,
+        minimize_label: *const std::ffi::c_char,
+    );
+}
+
+pub fn set_preview_strings(strings: &crate::i18n::NativeLocalizedStrings) {
+    let minimized = std::ffi::CString::new(strings.preview_minimized.as_str()).ok();
+    let untitled = std::ffi::CString::new(strings.preview_untitled_window.as_str()).ok();
+    let close_label = std::ffi::CString::new(strings.preview_close_window.as_str()).ok();
+    let minimize_label = std::ffi::CString::new(strings.preview_minimize_window.as_str()).ok();
+    unsafe {
+        BMSetPreviewStrings(
+            minimized.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            untitled.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            close_label
+                .as_ref()
+                .map_or(std::ptr::null(), |s| s.as_ptr()),
+            minimize_label
+                .as_ref()
+                .map_or(std::ptr::null(), |s| s.as_ptr()),
+        );
+    }
 }
 
 const TAB: u16 = 48;

@@ -1,4 +1,5 @@
 import { Text, View } from "nsh";
+import { t } from "../i18n";
 import {
   activeSection,
   config,
@@ -45,16 +46,16 @@ export function OverviewPage() {
   const heroStatus = () => {
     const p = pal();
     if (!cfg().masterEnabled) {
-      return { bg: p.controlBg, dot: p.textMuted, fg: p.textSecondary, text: "已暂停" };
+      return { bg: p.controlBg, dot: p.textMuted, fg: p.textSecondary, text: t("common.paused") };
     }
     if (engineReady()) {
-      return { bg: p.successSoft, dot: p.success, fg: p.success, text: "引擎运行中" };
+      return { bg: p.successSoft, dot: p.success, fg: p.success, text: t("overview.heroStatusRunning") };
     }
     return {
       bg: p.warningSoft,
       dot: p.warning,
       fg: p.warning,
-      text: st().accessibilityTrusted ? "事件钩子未就绪" : "待授权",
+      text: st().accessibilityTrusted ? t("overview.heroStatusTapNotReady") : t("common.pendingAuth"),
     };
   };
 
@@ -63,28 +64,33 @@ export function OverviewPage() {
     const moveKey = formatModifiers(w.moveModifiers).replaceAll(" + ", "");
     const base =
       w.triggerMode === "hover"
-        ? `${moveKey} 悬停移窗与缩放`
-        : `${moveKey} 拖移 · ${formatModifiers(w.resizeModifiers).replaceAll(" + ", "")} 缩放`;
+        ? t("overview.summaryWindowHover", { moveKey })
+        : t("overview.summaryWindowDrag", {
+            moveKey,
+            resizeKey: formatModifiers(w.resizeModifiers).replaceAll(" + ", ""),
+          });
     const parts = [base];
-    if (w.snapEnabled) parts.push("吸附");
-    if (w.switcherEnabled) parts.push("窗口切换");
-    if (w.dockPreviewEnabled) parts.push("程序坞预览");
+    if (w.snapEnabled) parts.push(t("overview.summarySnap"));
+    if (w.switcherEnabled) parts.push(t("overview.summarySwitcher"));
+    if (w.dockPreviewEnabled) parts.push(t("overview.summaryDockPreview"));
     const shortcutCount = w.shortcutsEnabled
       ? w.shortcuts.filter((s) => s.enabled).length
       : 0;
-    if (shortcutCount > 0) parts.push(`${shortcutCount} 项快捷键`);
+    if (shortcutCount > 0) parts.push(t("overview.summaryShortcuts", { count: shortcutCount }));
     return parts.join(" · ");
   };
 
   const mouseSummary = () => {
     const m = cfg().mouse;
     const items: string[] = [];
-    if (m.reverseVertical) items.push("反向滚轮");
-    if (m.smoothScroll) items.push("120Hz 平滑");
-    if (m.disablePointerAcceleration) items.push("线性指针");
-    if (m.dragGestures.some((g) => g.enabled)) items.push("拖动手势");
-    if (m.button4Action !== "default" || m.button5Action !== "default") items.push("侧键");
-    return items.length > 0 ? items.join(" · ") : "已暂停增强项";
+    if (m.reverseVertical) items.push(t("overview.summaryReverseScroll"));
+    if (m.smoothScroll) items.push(t("overview.summarySmoothScroll"));
+    if (m.disablePointerAcceleration) items.push(t("overview.summaryLinearPointer"));
+    if (m.dragGestures.some((g) => g.enabled)) items.push(t("overview.summaryDragGestures"));
+    if (m.button4Action !== "default" || m.button5Action !== "default") {
+      items.push(t("overview.summarySideButtons"));
+    }
+    return items.length > 0 ? items.join(" · ") : t("overview.summaryMousePaused");
   };
 
   const launcherSummary = () => {
@@ -92,8 +98,8 @@ export function OverviewPage() {
     const count = l.bindings.filter((b) => b.enabled).length;
     const keyLabel = l.leaderKey === "space" ? "Space" : formatLeaderKey(l.leaderKey);
     return hasLauncherGroups()
-      ? `${keyLabel} + 字母 · 含 F → D 分组`
-      : `${keyLabel} + 字母 · ${count} 项直达`;
+      ? t("overview.summaryLauncherGroups", { key: keyLabel })
+      : t("overview.summaryLauncherCount", { key: keyLabel, count });
   };
 
   const windowRuntime = () => getModuleRuntimeState("window");
@@ -168,20 +174,20 @@ export function OverviewPage() {
                 </View>
               </View>
               <Text style={{ fontSize: 13, lineHeight: 19.5, color: pal().textSecondary }}>
-                一站式 macOS 桌面交互增强：任意位置拖移缩放窗口、外接鼠标丝滑滚轮、按住空格一键直达应用。
+                {t("overview.heroDescription")}
               </Text>
             </View>
           </View>
 
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
             <GlassButton
-              label="空格一触即达"
+              label={t("overview.ctaLauncher")}
               variant="primary"
               compact
               onPress={() => activeSection.set("launcher")}
             />
             <GlassButton
-              label="自定义鼠标手势"
+              label={t("overview.ctaMouse")}
               variant="glass"
               compact
               onPress={() => activeSection.set("mouse")}
@@ -209,34 +215,34 @@ export function OverviewPage() {
           icon="shield"
           title={
             !st().accessibilityTrusted
-              ? "需要系统授权"
+              ? t("overview.permTitleNeedAuth")
               : !st().tapRunning
-                ? "全局事件钩子未就绪"
-                : "建议开启输入监控权限"
+                ? t("overview.permTitleTapNotReady")
+                : t("overview.permTitleInputMonitoring")
           }
           subtitle={
             !st().accessibilityTrusted
-              ? "授权后窗口操控、平滑滚轮与快捷启动将立即生效。"
+              ? t("overview.permSubtitleNeedAuth")
               : !st().tapRunning
-                ? "辅助功能已授权，请刷新状态或在系统设置中重新勾选 BetterMac。"
-                : "开启后可确保全局先导键与鼠标侧键稳定触发。"
+                ? t("overview.permSubtitleTapNotReady")
+                : t("overview.permSubtitleInputMonitoring")
           }
           headerRight={
-            <GlassButton label="刷新状态" compact onPress={refreshStatus} />
+            <GlassButton label={t("common.refreshStatus")} compact onPress={refreshStatus} />
           }
         >
           <View style={{ gap: 12 }}>
             <PermissionRow
               icon="accessibility"
-              title="辅助功能权限"
-              detail={!st().accessibilityTrusted ? "用于窗口拖移缩放、平滑滚轮与快捷启动。" : undefined}
+              title={t("overview.permAccessibilityTitle")}
+              detail={!st().accessibilityTrusted ? t("overview.permAccessibilityDetail") : undefined}
               granted={st().accessibilityTrusted && st().tapRunning}
               statusText={
                 st().accessibilityTrusted
                   ? st().tapRunning
-                    ? "已授权"
-                    : "钩子未就绪"
-                  : "待授权"
+                    ? t("common.granted")
+                    : t("overview.permTapNotReady")
+                  : t("common.pendingAuth")
               }
               onRequest={requestAccessibilityPermission}
               onOpenSettings={openAccessibilitySettings}
@@ -244,10 +250,10 @@ export function OverviewPage() {
             <GlassDivider />
             <PermissionRow
               icon="keyboard"
-              title="输入监控权限"
-              detail={!st().inputMonitoringGranted ? "用于稳定监听全局先导键与鼠标侧键。" : undefined}
+              title={t("overview.permInputMonitoringTitle")}
+              detail={!st().inputMonitoringGranted ? t("overview.permInputMonitoringDetail") : undefined}
               granted={st().inputMonitoringGranted}
-              statusText={st().inputMonitoringGranted ? "已授权" : "待授权"}
+              statusText={st().inputMonitoringGranted ? t("common.granted") : t("common.pendingAuth")}
               onRequest={requestInputMonitoringPermission}
               onOpenSettings={openInputMonitoringSettings}
             />
@@ -259,13 +265,13 @@ export function OverviewPage() {
       <If when={st().systemDragGestureEnabled}>
         <GlassCard
           icon="alert"
-          title="系统原生窗口拖移手势冲突"
-          subtitle="会占用 Ctrl + Cmd 拖动，建议关闭。"
-          badge="建议关闭"
+          title={t("overview.conflictTitle")}
+          subtitle={t("overview.conflictSubtitle")}
+          badge={t("overview.conflictBadge")}
           badgeTone="warning"
           headerRight={
             <GlassButton
-              label="一键关闭冲突"
+              label={t("overview.conflictAction")}
               variant="glass"
               compact
               onPress={disableSystemDragGesture}
@@ -278,8 +284,8 @@ export function OverviewPage() {
       <View style={{ flexDirection: "row", gap: 16 }}>
         <CapabilityTile
           icon="window"
-          title="窗口操控"
-          description="不必瞄准标题栏和细边框，窗口任意处按修饰键即可拖移缩放，拖至屏幕边缘自动吸附分屏。"
+          title={t("nav.window")}
+          description={t("overview.tileWindowDesc")}
           summary={windowGestureSummary()}
           illustration="card-window"
           illustrationState={{
@@ -290,15 +296,15 @@ export function OverviewPage() {
           enabled={cfg().window.enabled}
           disabled={!cfg().masterEnabled}
           runtimeState={windowRuntime()}
-          switchLabel="启用窗口操控"
-          actionLabel="自定义窗口操控"
+          switchLabel={t("overview.tileWindowSwitchA11y")}
+          actionLabel={t("overview.tileWindowAction")}
           onToggle={(v) => updateWindowConfig({ enabled: v })}
           onOpen={() => activeSection.set("window")}
         />
         <CapabilityTile
           icon="mouse"
-          title="鼠标增强"
-          description="外接鼠标滚轮 120Hz 平滑与独立反向，不干扰触控板，支持去指针加速、侧键映射与 1:1 跟手切屏手势。"
+          title={t("nav.mouse")}
+          description={t("overview.tileMouseDesc")}
           summary={mouseSummary()}
           illustration="card-mouse"
           illustrationState={{
@@ -310,15 +316,15 @@ export function OverviewPage() {
           enabled={cfg().mouse.enabled}
           disabled={!cfg().masterEnabled}
           runtimeState={mouseRuntime()}
-          switchLabel="启用鼠标增强"
-          actionLabel="自定义鼠标手势"
+          switchLabel={t("overview.tileMouseSwitchA11y")}
+          actionLabel={t("overview.tileMouseAction")}
           onToggle={(v) => updateMouseConfig({ enabled: v })}
           onOpen={() => activeSection.set("mouse")}
         />
         <CapabilityTile
           icon="launcher"
-          title="快捷启动"
-          description="按住先导键加字母秒开或切换常用应用、目录与命令，支持多级分组；内置防误触，正常打字不中断。"
+          title={t("nav.launcher")}
+          description={t("overview.tileLauncherDesc")}
           summary={launcherSummary()}
           illustration="card-launcher"
           illustrationState={{
@@ -329,8 +335,8 @@ export function OverviewPage() {
           enabled={cfg().launcher.enabled}
           disabled={!cfg().masterEnabled}
           runtimeState={launcherRuntime()}
-          switchLabel="启用快捷启动"
-          actionLabel="空格一触即达"
+          switchLabel={t("overview.tileLauncherSwitchA11y")}
+          actionLabel={t("overview.tileLauncherAction")}
           onToggle={(v) => updateLauncherConfig({ enabled: v })}
           onOpen={() => activeSection.set("launcher")}
         />
@@ -349,28 +355,28 @@ export function OverviewPage() {
         ]}
       >
         <MetricCell
-          label="辅助功能"
-          value={st().accessibilityTrusted ? "已授权" : "未授权"}
+          label={t("overview.metricAccessibility")}
+          value={st().accessibilityTrusted ? t("common.granted") : t("common.notGranted")}
           tone={st().accessibilityTrusted ? "success" : "warning"}
         />
         <MetricSep />
         <MetricCell
-          label="输入监控"
-          value={st().inputMonitoringGranted ? "已授权" : "未授权"}
+          label={t("overview.metricInputMonitoring")}
+          value={st().inputMonitoringGranted ? t("common.granted") : t("common.notGranted")}
           tone={st().inputMonitoringGranted ? "success" : "warning"}
         />
         <MetricSep />
         <MetricCell
-          label="事件钩子"
-          value={st().tapRunning ? "活跃" : "未就绪"}
+          label={t("overview.metricEventTap")}
+          value={st().tapRunning ? t("common.active") : t("common.notReady")}
           tone={st().tapRunning ? "success" : "warning"}
         />
         <MetricSep />
-        <MetricCell label="窗口操作" value={`${st().windowActionsCount}`} tone="neutral" />
+        <MetricCell label={t("overview.metricWindowActions")} value={`${st().windowActionsCount}`} tone="neutral" />
         <MetricSep />
-        <MetricCell label="平滑帧数" value={`${st().smoothScrollFrames}`} tone="neutral" />
+        <MetricCell label={t("overview.metricSmoothFrames")} value={`${st().smoothScrollFrames}`} tone="neutral" />
         <MetricSep />
-        <MetricCell label="快捷直达" value={`${st().launcherTriggersCount}`} tone="neutral" />
+        <MetricCell label={t("overview.metricLauncherTriggers")} value={`${st().launcherTriggersCount}`} tone="neutral" />
       </View>
     </View>
   );
@@ -436,8 +442,8 @@ function PermissionRow(props: {
 
       <If when={!props.granted}>
         <View style={{ flexDirection: "row", gap: 8 }}>
-          <GlassButton label="请求授权" variant="primary" compact onPress={props.onRequest} />
-          <GlassButton label="系统设置" compact onPress={props.onOpenSettings} />
+          <GlassButton label={t("common.requestPermission")} variant="primary" compact onPress={props.onRequest} />
+          <GlassButton label={t("common.systemSettings")} compact onPress={props.onOpenSettings} />
         </View>
       </If>
     </View>
@@ -530,7 +536,7 @@ function CapabilityTile(props: {
                     }}
                   />
                   <Text style={{ fontSize: 10, fontWeight: "600", color: pal().warning }}>
-                    待授权
+                    {t("common.pendingAuth")}
                   </Text>
                 </View>
               </If>

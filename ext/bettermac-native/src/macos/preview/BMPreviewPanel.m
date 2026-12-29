@@ -8,6 +8,40 @@ static const CGFloat BMCaptionHeight = 28;
 static const CGFloat BMPanelCornerRadius = 20;
 static const CGFloat BMPreviewCornerRadius = 7;
 
+static NSString *BMMinimizedLabel = @"已最小化";
+static NSString *BMUntitledWindowLabel = @"未命名窗口";
+static NSString *BMCloseWindowLabel = @"关闭窗口";
+static NSString *BMMinimizeWindowLabel = @"最小化";
+static NSUInteger BMPreviewStringsGeneration = 0;
+
+static NSString *_Nullable BMCopyUTF8String(const char *_Nullable value) {
+    if (!value || value[0] == '\0') return nil;
+    NSString *text = [NSString stringWithUTF8String:value];
+    return text.length ? [text copy] : nil;
+}
+
+void BMSetPreviewStrings(const char *_Nullable minimized,
+                         const char *_Nullable untitled,
+                         const char *_Nullable closeLabel,
+                         const char *_Nullable minimizeLabel) {
+    NSString *nextMinimized = BMCopyUTF8String(minimized);
+    NSString *nextUntitled = BMCopyUTF8String(untitled);
+    NSString *nextClose = BMCopyUTF8String(closeLabel);
+    NSString *nextMinimize = BMCopyUTF8String(minimizeLabel);
+    void (^apply)(void) = ^{
+        if (nextMinimized) BMMinimizedLabel = nextMinimized;
+        if (nextUntitled) BMUntitledWindowLabel = nextUntitled;
+        if (nextClose) BMCloseWindowLabel = nextClose;
+        if (nextMinimize) BMMinimizeWindowLabel = nextMinimize;
+        ++BMPreviewStringsGeneration;
+    };
+    if (NSThread.isMainThread) {
+        apply();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), apply);
+    }
+}
+
 static BOOL BMIsDarkAppearance(NSAppearance *appearance) {
     NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames:@[
         NSAppearanceNameAqua,
@@ -256,7 +290,7 @@ static BMPreviewLayout BMLayout(NSRect screen, NSRect visible, NSRect icon,
     [self addSubview:_badge];
     CGFloat end = width - 8;
     if (item.minimized) {
-        NSTextField *state = [NSTextField labelWithString:@"已最小化"];
+        NSTextField *state = [NSTextField labelWithString:BMMinimizedLabel];
         state.font = [NSFont systemFontOfSize:10 weight:NSFontWeightMedium];
         state.textColor = NSColor.secondaryLabelColor;
         [state sizeToFit];
@@ -320,7 +354,7 @@ static BMPreviewLayout BMLayout(NSRect screen, NSRect visible, NSRect icon,
 - (void)bindWindow:(BMWindow *)window {
     _item = window;
     NSString *title = window.title.length ? window.title : window.app.localizedName;
-    if (!title.length) title = window ? @"未命名窗口" : @"";
+    if (!title.length) title = window ? BMUntitledWindowLabel : @"";
     _caption.stringValue = title;
     _activate.accessibilityLabel = title;
     if (window) {
@@ -415,10 +449,10 @@ static BMPreviewLayout BMLayout(NSRect screen, NSRect visible, NSRect icon,
     if (hovered && !_close) {
         NSRect control = _controlsFrame;
         control.size.width = 24;
-        _close = [self button:BMWindowClose frame:control label:@"关闭窗口"];
+        _close = [self button:BMWindowClose frame:control label:BMCloseWindowLabel];
         if (!_minimized) {
             control.origin.x += 24;
-            _minimize = [self button:BMWindowMinimize frame:control label:@"最小化"];
+            _minimize = [self button:BMWindowMinimize frame:control label:BMMinimizeWindowLabel];
         }
     }
     if (!_preview) {
@@ -438,6 +472,7 @@ static BMPreviewLayout BMLayout(NSRect screen, NSRect visible, NSRect icon,
     BMPreviewTile *_hover;
     NSPoint _lastPointer;
     NSRect _lastVisibleRect;
+    NSUInteger _stringsGeneration;
     BOOL _dockMode;
     BOOL _suppressViewportNotifications;
 }
@@ -598,7 +633,9 @@ static BMPreviewLayout BMLayout(NSRect screen, NSRect visible, NSRect icon,
     _dockMode = !NSIsEmptyRect(icon);
     BOOL reuse = _tiles.count == windows.count && _columns == layout.columns &&
                  _tiles.firstObject.hasThumbnails == thumbnails &&
+                 _stringsGeneration == BMPreviewStringsGeneration &&
                  NSEqualSizes(self.frame.size, layout.frame.size);
+    _stringsGeneration = BMPreviewStringsGeneration;
     _columns = layout.columns;
     BOOL resized = !NSEqualSizes(self.frame.size, layout.frame.size);
     if (!NSEqualRects(self.frame, layout.frame)) [self setFrame:layout.frame display:NO];

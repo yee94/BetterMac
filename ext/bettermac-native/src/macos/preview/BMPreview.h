@@ -72,5 +72,9 @@ void BMConfigurePreview(bool keyboard, bool dock, const uint8_t *excluded, size_
 void BMPreviewKey(uint16_t key, bool reverse);
 void BMPreviewFinish(bool commit);
 void BMPreviewPointer(CGEventType type, double x, double y);
+void BMSetPreviewStrings(const char *_Nullable minimized,
+                         const char *_Nullable untitled,
+                         const char *_Nullable closeLabel,
+                         const char *_Nullable minimizeLabel);
 
 NS_ASSUME_NONNULL_END

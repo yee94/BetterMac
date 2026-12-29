@@ -1,4 +1,5 @@
 import { signal, Text, View } from "nsh";
+import { t } from "../i18n";
 import { refreshRunningApps, runningApps, toggleExcludedApp } from "../state/store";
 import { animateSectionLayout, usePalette } from "../theme/tokens";
 import { GlassButton } from "./GlassButton";
@@ -30,15 +31,15 @@ export function AppExclusionPanel(props: AppExclusionPanelProps) {
           <SettingIconBadge icon="ban" />
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={{ fontSize: 13.5, fontWeight: "500", color: pal().textPrimary }}>
-              排除应用
+              {t("exclusion.title")}
             </Text>
             <Text style={{ fontSize: 12, color: pal().textSecondary }}>
-              名单内应用直通原始输入，不触发此模块。
+              {t("exclusion.subtitle")}
             </Text>
           </View>
         </View>
         <GlassButton
-          label={pickerOpen() ? "收起" : "添加应用"}
+          label={pickerOpen() ? t("common.collapse") : t("exclusion.addApp")}
           compact
           disabled={props.disabled}
           onPress={togglePicker}
@@ -49,7 +50,7 @@ export function AppExclusionPanel(props: AppExclusionPanelProps) {
         when={props.excludedApps.length > 0}
         else={
           <Text style={{ fontSize: 12, color: pal().textMuted }}>
-            暂无排除应用
+            {t("exclusion.empty")}
           </Text>
         }
       >
@@ -60,7 +61,7 @@ export function AppExclusionPanel(props: AppExclusionPanelProps) {
                 label={`${bundleId()}  ×`}
                 disabled={props.disabled}
                 onPress={() => toggleExcludedApp(props.scope, bundleId())}
-                accessibilityLabel={`移除 ${bundleId()}`}
+                accessibilityLabel={t("exclusion.removeTarget", { app: bundleId() })}
               />
             )}
           </Each>
@@ -81,15 +82,15 @@ export function AppExclusionPanel(props: AppExclusionPanelProps) {
         >
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
             <Text style={{ fontSize: 12, fontWeight: "600", color: pal().textSecondary }}>
-              运行中的应用
+              {t("exclusion.runningApps")}
             </Text>
-            <GlassButton label="刷新" compact variant="subtle" onPress={refreshRunningApps} />
+            <GlassButton label={t("common.refresh")} compact variant="subtle" onPress={refreshRunningApps} />
           </View>
           <If
             when={runningApps().length > 0}
             else={
               <Text style={{ fontSize: 12, color: pal().textMuted }}>
-                未检测到其他桌面应用。
+                {t("exclusion.noRunningApps")}
               </Text>
             }
           >

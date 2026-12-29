@@ -585,7 +585,7 @@ impl BetterMacRuntime {
         }
         if !accessibility::is_trusted() {
             if let Ok(mut err) = self.last_error.lock() {
-                *err = Some("等待 macOS 辅助功能权限授权".to_owned());
+                *err = Some(crate::i18n::current().waiting_accessibility_error);
             }
             return;
         }
@@ -900,10 +900,7 @@ impl BetterMacRuntime {
                 self.tap_running.store(false, Ordering::SeqCst);
                 self.tap_starting.store(false, Ordering::SeqCst);
                 if let Ok(mut err) = self.last_error.lock() {
-                    *err = Some(
-                        "无法创建全局事件监听，请在系统设置 -> 隐私与安全性中允许「辅助功能」与「输入监控」"
-                            .to_owned(),
-                    );
+                    *err = Some(crate::i18n::current().event_tap_failed_error);
                 }
                 let _ = ready_tx.send(false);
                 return;

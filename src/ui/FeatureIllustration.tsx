@@ -1,5 +1,6 @@
 import { computed, effect, Image, signal, Text, untracked, View, type ViewStyle } from "nsh";
 import { currentWindow } from "nsh/desktop";
+import { t } from "../i18n";
 import { isDarkMode } from "../theme/tokens";
 
 export type IllustrationName =
@@ -1558,7 +1559,12 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
             const preview = () => phase() === 2;
             const placed = () => phase() >= 3;
             const atEdge = () => phase() === 1 || preview();
-            const caption = () => placed() ? "松手吸附" : preview() ? "预览位置" : "拖到边缘";
+            const caption = () =>
+              placed()
+                ? t("illustration.snapRelease")
+                : preview()
+                  ? t("illustration.snapPreviewZone")
+                  : t("illustration.snapDragToEdge");
             const windowArt = () => svgDoc(108, 74, flatWindow(pal(), 1, 1, 106, 72, { accent: true, radius: 9 }));
             const pointer = svgDoc(18, 22, `<path d="M2 2 L15 13 L9 13 L12 19 L9 20 L6 14 L2 18 Z" fill="#162338" stroke="white" stroke-width="1.4" stroke-linejoin="round"/>`);
             return (
@@ -1681,17 +1687,30 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
               resizeZone.set((top ? 0 : 6) + (left ? 0 : 2));
             };
             const handle = () => resizeZone();
-            const labels = ["↖ 左上角", "", "↗ 右上角", "", "", "", "↙ 左下角", "", "↘ 右下角"];
+            const zoneLabel = () => {
+              switch (resizeZone()) {
+                case 0:
+                  return t("illustration.resizeTopLeft");
+                case 2:
+                  return t("illustration.resizeTopRight");
+                case 6:
+                  return t("illustration.resizeBottomLeft");
+                case 8:
+                  return t("illustration.resizeBottomRight");
+                default:
+                  return "";
+              }
+            };
             return (
               <View
-                accessibilityLabel="缩放方向预览"
+                accessibilityLabel={t("illustration.resizePreviewA11y")}
                 onMouseEnter={preview}
                 onMouseMove={preview}
                 onMouseLeave={() => resizeZone.set(8)}
                 style={{ position: "absolute", left: 299 * s(), top: 8 * s(), width: 260 * s(), height: 96 * s(), alignItems: "center", justifyContent: "center" }}
               >
                 <View style={{ pointerEvents: "none", position: "absolute", left: 0, top: 0, width: "100%", height: "100%", borderRadius: 10 * s(), borderWidth: 1.4 * s(), borderColor: accent() }} />
-                <Text style={{ pointerEvents: "none", color: accent(), fontWeight: "600", fontSize: 14 * s() }}>{labels[resizeZone()]}</Text>
+                <Text style={{ pointerEvents: "none", color: accent(), fontWeight: "600", fontSize: 14 * s() }}>{zoneLabel()}</Text>
                 <View style={{
                   pointerEvents: "none", position: "absolute", width: 10 * s(), height: 10 * s(),
                   left: ((handle() % 3) * 130 - 5) * s(), top: (Math.floor(handle() / 3) * 48 - 5) * s(),
@@ -1735,7 +1754,7 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
                     transitionDuration: 260,
                   }}
                 >
-                  全部窗口
+                  {t("illustration.previewAllWindows")}
                 </Text>
                 <Text
                   style={{
@@ -1750,7 +1769,7 @@ export function FeatureIllustration(props: FeatureIllustrationProps) {
                     transitionDuration: 260,
                   }}
                 >
-                  同一应用
+                  {t("illustration.previewSameApp")}
                 </Text>
 
                 <If when={switcherOn()}>

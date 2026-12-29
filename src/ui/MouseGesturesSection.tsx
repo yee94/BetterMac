@@ -1,4 +1,5 @@
 import { signal, Text, View } from "nsh";
+import { t } from "../i18n";
 import {
   config,
   formatGestureAxes,
@@ -23,18 +24,22 @@ import { SettingIconBadge, SettingRow } from "./SettingRow";
 
 const EMPTY_MODIFIERS: ModifierMask = { ctrl: false, opt: false, shift: false, cmd: false };
 
-const BUTTON_OPTIONS: readonly { value: MouseGestureButton; label: string }[] = [
-  { value: "button4", label: "侧键 4（后退）" },
-  { value: "button5", label: "侧键 5（前进）" },
-  { value: "middle", label: "中键" },
-  { value: "right", label: "右键" },
-];
+function buttonOptions(): { value: MouseGestureButton; label: string }[] {
+  return [
+    { value: "button4", label: t("mouse.gestures.button4") },
+    { value: "button5", label: t("mouse.gestures.button5") },
+    { value: "middle", label: t("mouse.gestures.middle") },
+    { value: "right", label: t("mouse.gestures.right") },
+  ];
+}
 
-const AXES_OPTIONS: readonly { value: GestureAxes; label: string }[] = [
-  { value: "both", label: "四向滑动" },
-  { value: "horizontal", label: "仅左右切桌面" },
-  { value: "vertical", label: "仅上下调度中心" },
-];
+function axesOptions(): { value: GestureAxes; label: string }[] {
+  return [
+    { value: "both", label: t("mouse.gestures.axesBoth") },
+    { value: "horizontal", label: t("mouse.gestures.axesHorizontal") },
+    { value: "vertical", label: t("mouse.gestures.axesVertical") },
+  ];
+}
 
 function buttonIcon(button: MouseGestureButton): IconName {
   switch (button) {
@@ -54,7 +59,7 @@ function gestureAxesDetail(item: MouseDragGesture): string {
   const showH = item.axes !== "vertical";
   const showV = item.axes !== "horizontal";
   if ((showH && item.invertHorizontal) || (showV && item.invertVertical)) {
-    parts.push("反向");
+    parts.push(t("mouse.gestures.invertedTag"));
   }
   return parts.join(" · ");
 }
@@ -156,13 +161,19 @@ export function MouseGesturesSection(props: { moduleDisabled: boolean }) {
   return (
     <GlassCard
       icon="gesture"
-      title="按键拖动与组合手势"
-      subtitle="按住后退、前进、中键或右键并滑动，1:1 跟手无极切换桌面或调度中心；滑到一半可滑回取消，短按保留原单击动作。"
-      badge={`${enabledCount()} 项`}
+      title={t("mouse.gestures.title")}
+      subtitle={t("mouse.gestures.subtitle")}
+      badge={t("common.itemsCount", { count: enabledCount() })}
       badgeTone="accent"
       headerRight={
         <GlassButton
-          label={editorOpen() ? (editingId() ? "取消编辑" : "取消新增") : "新增手势"}
+          label={
+            editorOpen()
+              ? editingId()
+                ? t("common.cancelEdit")
+                : t("common.cancelAdd")
+              : t("mouse.gestures.addButton")
+          }
           variant={editorOpen() ? "subtle" : "primary"}
           compact
           disabled={props.moduleDisabled}
@@ -184,30 +195,32 @@ export function MouseGesturesSection(props: { moduleDisabled: boolean }) {
             }}
           >
             <Text style={{ fontSize: 13, fontWeight: "600", color: pal().textPrimary }}>
-              {editingId() ? "编辑拖动手势" : "新增拖动手势"}
+              {editingId() ? t("mouse.gestures.editTitle") : t("mouse.gestures.addTitle")}
             </Text>
 
             <View style={{ gap: 6 }}>
               <Text style={{ fontSize: 12.5, fontWeight: "500", color: pal().textSecondary }}>
-                触发鼠标按键
+                {t("mouse.gestures.triggerButtonLabel")}
               </Text>
               <GlassSegment
                 value={draftButton()}
-                options={BUTTON_OPTIONS}
+                options={buttonOptions()}
                 disabled={props.moduleDisabled}
                 onChange={(btn) => draftButton.set(btn)}
               />
             </View>
 
             <ModifierPicker
-              label="搭配修饰键（可选）"
+              label={t("mouse.gestures.modifiersLabel")}
               allowEmpty
-              emptyLabel="无修饰键"
+              emptyLabel={t("common.noModifier")}
               hint={
                 conflictingGesture()
-                  ? `已存在相同的「${formatMouseGestureTrigger(draftModifiers(), draftButton())}」手势组合。`
+                  ? t("mouse.gestures.conflictHint", {
+                      trigger: formatMouseGestureTrigger(draftModifiers(), draftButton()),
+                    })
                   : isBareRightButton()
-                    ? "未搭配修饰键时将接管普通右键拖动，建议配合 ⌃ / ⌥ 等修饰键。"
+                    ? t("mouse.gestures.bareRightHint")
                     : undefined
               }
               value={draftModifiers()}
@@ -217,11 +230,11 @@ export function MouseGesturesSection(props: { moduleDisabled: boolean }) {
 
             <View style={{ gap: 6 }}>
               <Text style={{ fontSize: 12.5, fontWeight: "500", color: pal().textSecondary }}>
-                滑动方向
+                {t("mouse.gestures.axesLabel")}
               </Text>
               <GlassSegment
                 value={draftAxes()}
-                options={AXES_OPTIONS}
+                options={axesOptions()}
                 disabled={props.moduleDisabled}
                 onChange={(axes) => {
                   animateSectionLayout();
@@ -233,13 +246,13 @@ export function MouseGesturesSection(props: { moduleDisabled: boolean }) {
             <If when={draftAxes() !== "vertical"}>
               <SettingRow
                 icon="scrollHorizontal"
-                title="左右方向反转"
+                title={t("mouse.gestures.invertHorizontal")}
                 disabled={props.moduleDisabled}
                 right={
                   <GlassSwitch
                     checked={draftInvertH()}
                     disabled={props.moduleDisabled}
-                    accessibilityLabel="手势左右方向反转"
+                    accessibilityLabel={t("mouse.gestures.invertHorizontalA11y")}
                     onChange={(v) => draftInvertH.set(v)}
                   />
                 }
@@ -249,13 +262,13 @@ export function MouseGesturesSection(props: { moduleDisabled: boolean }) {
             <If when={draftAxes() !== "horizontal"}>
               <SettingRow
                 icon="scrollVertical"
-                title="上下方向反转"
+                title={t("mouse.gestures.invertVertical")}
                 disabled={props.moduleDisabled}
                 right={
                   <GlassSwitch
                     checked={draftInvertV()}
                     disabled={props.moduleDisabled}
-                    accessibilityLabel="手势上下方向反转"
+                    accessibilityLabel={t("mouse.gestures.invertVerticalA11y")}
                     onChange={(v) => draftInvertV.set(v)}
                   />
                 }
@@ -272,10 +285,12 @@ export function MouseGesturesSection(props: { moduleDisabled: boolean }) {
               }}
             >
               <Text style={{ fontSize: 12, color: pal().textMuted }}>
-                {`当前组合：${formatMouseGestureTrigger(draftModifiers(), draftButton())}`}
+                {t("mouse.gestures.currentCombo", {
+                  trigger: formatMouseGestureTrigger(draftModifiers(), draftButton()),
+                })}
               </Text>
               <GlassButton
-                label={editingId() ? "更新手势" : "保存手势"}
+                label={editingId() ? t("mouse.gestures.updateButton") : t("mouse.gestures.saveButton")}
                 variant="primary"
                 compact
                 disabled={props.moduleDisabled || Boolean(conflictingGesture())}
@@ -302,10 +317,10 @@ export function MouseGesturesSection(props: { moduleDisabled: boolean }) {
               }}
             >
               <Text style={{ fontSize: 13, fontWeight: "600", color: pal().textPrimary }}>
-                暂无拖动手势
+                {t("mouse.gestures.emptyTitle")}
               </Text>
               <Text style={{ fontSize: 12, color: pal().textSecondary }}>
-                点击右上角「新增手势」配置侧键或修饰键组合。
+                {t("mouse.gestures.emptySubtitle")}
               </Text>
             </View>
           }
@@ -378,31 +393,31 @@ export function MouseGesturesSection(props: { moduleDisabled: boolean }) {
 
                       <GlassButton
                         compact
-                        label="编辑"
+                        label={t("common.edit")}
                         symbol="pencil"
                         style={{ width: 32 }}
                         variant={editingId() === item().id ? "primary" : "glass"}
                         disabled={props.moduleDisabled}
                         onPress={() => openEdit(item())}
-                        accessibilityLabel={`编辑 ${triggerLabel()}`}
+                        accessibilityLabel={t("common.editTarget", { label: triggerLabel() })}
                       />
 
                       <GlassSwitch
                         checked={item().enabled}
                         disabled={props.moduleDisabled}
-                        accessibilityLabel={`启用 ${triggerLabel()}`}
+                        accessibilityLabel={t("common.enableTarget", { label: triggerLabel() })}
                         onChange={(checked) => toggleMouseDragGesture(item().id, checked)}
                       />
 
                       <GlassButton
                         compact
-                        label="删除"
+                        label={t("common.delete")}
                         symbol="trash"
                         variant="danger"
                         style={{ width: 32 }}
                         disabled={props.moduleDisabled}
                         onPress={() => handleRemove(item().id)}
-                        accessibilityLabel={`删除 ${triggerLabel()}`}
+                        accessibilityLabel={t("common.deleteTarget", { label: triggerLabel() })}
                       />
                     </View>
                   </View>

@@ -1,4 +1,5 @@
 import { Text, View } from "nsh";
+import { t } from "../i18n";
 import {
   config,
   getModuleRuntimeState,
@@ -23,10 +24,12 @@ import { SettingRow } from "../ui/SettingRow";
 import { WindowPreviewSection } from "../ui/WindowPreviewSection";
 import { WindowShortcutsSection } from "../ui/WindowShortcutsSection";
 
-const TRIGGER_OPTIONS = [
-  { value: "drag" as WindowTriggerMode, label: "按键 + 鼠标拖动" },
-  { value: "hover" as WindowTriggerMode, label: "按键直接滑动（免点击）" },
-];
+function getTriggerOptions() {
+  return [
+    { value: "drag" as WindowTriggerMode, label: t("window.triggerDrag") },
+    { value: "hover" as WindowTriggerMode, label: t("window.triggerHover") },
+  ];
+}
 
 export function WindowControlPage() {
   const pal = () => usePalette();
@@ -39,12 +42,12 @@ export function WindowControlPage() {
     <View style={{ gap: 18 }}>
       {/* Spacious macOS native header */}
       <PageHeader
-        title="窗口操控"
-        subtitle="任意位置拖移与缩放、边缘吸附分屏、窗口切换预览与快捷键布局。"
+        title={t("window.pageTitle")}
+        subtitle={t("window.pageSubtitle")}
         toggle={{
           checked: w().enabled,
           disabled: !config().masterEnabled,
-          label: "启用窗口操控模块",
+          label: t("window.enableModuleA11y"),
           runtimeState: runtimeState(),
           onRequestAuth: requestAccessibilityPermission,
           onChange: (v) => {
@@ -60,32 +63,32 @@ export function WindowControlPage() {
           icon="shield"
           title={
             st().accessibilityTrusted
-              ? "全局事件钩子未就绪"
-              : "需要辅助功能授权"
+              ? t("overview.permTitleTapNotReady")
+              : t("window.authTitleAccessibility")
           }
           subtitle={
             st().accessibilityTrusted
-              ? "请在系统设置中重新勾选 BetterMac 后生效。"
-              : "窗口拖移与缩放依赖辅助功能权限，授权后立即生效。"
+              ? t("window.authSubtitleTap")
+              : t("window.authSubtitleAccessibility")
           }
-          badge="待授权"
+          badge={t("common.pendingAuth")}
           badgeTone="warning"
           headerRight={
             <View style={{ flexDirection: "row", gap: 8 }}>
               <GlassButton
-                label="请求授权"
+                label={t("common.requestPermission")}
                 variant="primary"
                 compact
                 onPress={requestAccessibilityPermission}
               />
-              <GlassButton label="系统设置" compact onPress={openAccessibilitySettings} />
+              <GlassButton label={t("common.systemSettings")} compact onPress={openAccessibilitySettings} />
             </View>
           }
         />
       </If>
 
       {/* Trigger mode & move modifiers */}
-      <GlassCard icon="move" title="触发方式与任意位置拖移" subtitle="按住修饰键即可在窗口任意区域移动，支持拖动或免点击滑动。">
+      <GlassCard icon="move" title={t("window.triggerCardTitle")} subtitle={t("window.triggerCardSubtitle")}>
         <View style={{ gap: 16 }}>
           <FeatureIllustration
             name="window-drag"
@@ -100,7 +103,7 @@ export function WindowControlPage() {
 
           <GlassSegment
             value={w().triggerMode}
-            options={TRIGGER_OPTIONS}
+            options={getTriggerOptions()}
             disabled={moduleDisabled()}
             onChange={(mode) => {
               animateSectionLayout();
@@ -112,20 +115,20 @@ export function WindowControlPage() {
 
           <SettingRow
             icon="move"
-            title="移动窗口"
+            title={t("window.moveTitle")}
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
                 checked={w().moveEnabled}
                 disabled={moduleDisabled()}
-                accessibilityLabel="启用移动窗口"
+                accessibilityLabel={t("window.moveEnableA11y")}
                 onChange={(v) => updateWindowConfig({ moveEnabled: v })}
               />
             }
           />
 
           <ModifierPicker
-            label="移动窗口修饰键"
+            label={t("window.moveModifiers")}
             value={w().moveModifiers}
             disabled={moduleDisabled() || !w().moveEnabled}
             onChange={(next) => updateWindowConfig({ moveModifiers: next })}
@@ -133,7 +136,7 @@ export function WindowControlPage() {
         </View>
       </GlassCard>
 
-      <GlassCard icon="maximize" title="调整窗口大小" subtitle="拖动窗口任意位置均可自由调整宽高，靠近四边或四角会自动选择对应的角。">
+      <GlassCard icon="maximize" title={t("window.resizeCardTitle")} subtitle={t("window.resizeCardSubtitle")}>
         <View style={{ gap: 16 }}>
           <FeatureIllustration
             name="window-resize"
@@ -148,13 +151,13 @@ export function WindowControlPage() {
 
           <SettingRow
             icon="maximize"
-            title="缩放窗口"
+            title={t("window.resizeTitle")}
             description={
               w().triggerMode === "hover" &&
               w().moveEnabled &&
               !w().moveModifiers.shift &&
               modifiersEqual({ ...w().moveModifiers, shift: true }, w().resizeModifiers)
-                ? "移动时按住 Shift 调整大小，松开 Shift 继续移动。"
+                ? t("window.resizeHoverShiftHint")
                 : undefined
             }
             disabled={moduleDisabled()}
@@ -162,17 +165,17 @@ export function WindowControlPage() {
               <GlassSwitch
                 checked={w().resizeEnabled}
                 disabled={moduleDisabled()}
-                accessibilityLabel="启用缩放窗口"
+                accessibilityLabel={t("window.resizeEnableA11y")}
                 onChange={(v) => updateWindowConfig({ resizeEnabled: v })}
               />
             }
           />
 
           <ModifierPicker
-            label="缩放窗口修饰键"
+            label={t("window.resizeModifiers")}
             hint={
               modifiersEqual(w().moveModifiers, w().resizeModifiers)
-                ? "与移动修饰键重复，请设置不同组合。"
+                ? t("window.resizeModifiersConflict")
                 : undefined
             }
             value={w().resizeModifiers}
@@ -184,13 +187,13 @@ export function WindowControlPage() {
 
       <GlassCard
         icon="overview"
-        title="智能吸附"
-        subtitle="拖动窗口到屏幕边缘或四角，松手自动分屏。"
+        title={t("window.snapCardTitle")}
+        subtitle={t("window.snapCardSubtitle")}
         headerRight={
           <GlassSwitch
             checked={w().snapEnabled}
             disabled={moduleDisabled()}
-            accessibilityLabel="启用智能吸附"
+            accessibilityLabel={t("window.snapEnableA11y")}
             onChange={(snapEnabled) => updateWindowConfig({ snapEnabled })}
           />
         }
@@ -205,7 +208,7 @@ export function WindowControlPage() {
       <WindowPreviewSection moduleDisabled={moduleDisabled()} />
 
       {/* Behavior & polish */}
-      <GlassCard icon="sparkles" title="交互体验与保护">
+      <GlassCard icon="sparkles" title={t("window.polishCardTitle")}>
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="window-polish"
@@ -221,13 +224,13 @@ export function WindowControlPage() {
 
           <SettingRow
             icon="bringToFront"
-            title="操作时自动置顶窗口"
+            title={t("window.focusOnAction")}
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
                 checked={w().focusOnAction}
                 disabled={moduleDisabled()}
-                accessibilityLabel="操作时自动置顶窗口"
+                accessibilityLabel={t("window.focusOnAction")}
                 onChange={(v) => updateWindowConfig({ focusOnAction: v })}
               />
             }
@@ -235,13 +238,13 @@ export function WindowControlPage() {
           <GlassDivider />
           <SettingRow
             icon="fullscreen"
-            title="忽略全屏窗口"
+            title={t("window.ignoreFullscreen")}
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
                 checked={w().ignoreFullscreen}
                 disabled={moduleDisabled()}
-                accessibilityLabel="忽略全屏窗口"
+                accessibilityLabel={t("window.ignoreFullscreen")}
                 onChange={(v) => updateWindowConfig({ ignoreFullscreen: v })}
               />
             }
@@ -249,15 +252,15 @@ export function WindowControlPage() {
           <GlassDivider />
           <SettingRow
             icon="bolt"
-            title="Electron / Chrome 流畅模式"
-            description="拖动时临时关闭辅助树，减少浏览器与 VS Code 掉帧。"
-            badge="推荐"
+            title={t("window.electronSmoothTitle")}
+            description={t("window.electronSmoothDesc")}
+            badge={t("common.recommended")}
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
                 checked={w().disableEnhancedUi}
                 disabled={moduleDisabled()}
-                accessibilityLabel="Electron 流畅模式"
+                accessibilityLabel={t("window.electronSmoothA11y")}
                 onChange={(v) => updateWindowConfig({ disableEnhancedUi: v })}
               />
             }
@@ -265,13 +268,13 @@ export function WindowControlPage() {
           <GlassDivider />
           <SettingRow
             icon="rotateCcw"
-            title="按 Esc 撤销本次移动或缩放"
+            title={t("window.escToCancel")}
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
                 checked={w().escToCancel}
                 disabled={moduleDisabled()}
-                accessibilityLabel="按 Esc 撤销操作"
+                accessibilityLabel={t("window.escToCancelA11y")}
                 onChange={(v) => updateWindowConfig({ escToCancel: v })}
               />
             }

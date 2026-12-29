@@ -1,4 +1,5 @@
 import { Text, View } from "nsh";
+import { t } from "../i18n";
 import {
   config,
   requestScreenCapturePermission,
@@ -24,8 +25,8 @@ export function WindowPreviewSection(props: { moduleDisabled: boolean }) {
   return (
     <GlassCard
       icon="bringToFront"
-      title="窗口切换与预览"
-      subtitle="同一应用的多个窗口也会分开显示，按最近使用的顺序切换。"
+      title={t("window.preview.title")}
+      subtitle={t("window.preview.subtitle")}
     >
       <View style={{ gap: 14 }}>
         <FeatureIllustration
@@ -41,14 +42,14 @@ export function WindowPreviewSection(props: { moduleDisabled: boolean }) {
 
         <SettingRow
           icon="keyboard"
-          title="窗口切换"
-          description="⌘ Tab 切换全部窗口 · ⌘ ` 仅切换当前应用的窗口"
+          title={t("window.preview.switcherTitle")}
+          description={t("window.preview.switcherDesc")}
           disabled={props.moduleDisabled}
           right={
             <GlassSwitch
               checked={w().switcherEnabled}
               disabled={props.moduleDisabled}
-              accessibilityLabel="启用窗口切换"
+              accessibilityLabel={t("window.preview.switcherEnableA11y")}
               onChange={(switcherEnabled) => {
                 animateSectionLayout();
                 updateWindowConfig({ switcherEnabled });
@@ -61,14 +62,14 @@ export function WindowPreviewSection(props: { moduleDisabled: boolean }) {
 
         <SettingRow
           icon="dock"
-          title="程序坞悬停预览"
-          description="将指针停在应用图标上，点选要打开的窗口。"
+          title={t("window.preview.dockTitle")}
+          description={t("window.preview.dockDesc")}
           disabled={props.moduleDisabled}
           right={
             <GlassSwitch
               checked={w().dockPreviewEnabled}
               disabled={props.moduleDisabled}
-              accessibilityLabel="启用程序坞悬停预览"
+              accessibilityLabel={t("window.preview.dockEnableA11y")}
               onChange={(dockPreviewEnabled) => {
                 animateSectionLayout();
                 updateWindowConfig({ dockPreviewEnabled });
@@ -89,11 +90,11 @@ export function WindowPreviewSection(props: { moduleDisabled: boolean }) {
             <View style={{ flexDirection: "row", alignItems: "center", gap: 9, flex: 1 }}>
               <Icon name="window" size={14} color={pal().textSecondary} />
               <Text style={{ flex: 1, fontSize: 12, lineHeight: 17, color: pal().textSecondary }}>
-                默认显示图标和标题，授权后可查看窗口缩略图。
+                {t("window.preview.screenCaptureHint")}
               </Text>
             </View>
             <GlassButton
-              label="授权屏幕录制"
+              label={t("window.preview.screenCaptureButton")}
               variant="glass"
               compact
               disabled={props.moduleDisabled}

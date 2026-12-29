@@ -39,22 +39,25 @@ import {
 } from "./src/ui/LauncherHud";
 import { BrandLogo } from "./src/ui/PageHeader";
 import { checkForUpdatesManually, checkForUpdatesQuietly } from "./src/state/updater";
+import { initializeI18n, startNativeLocalizationSync, t } from "./src/i18n";
+
+type NavLabelKey = "nav.overview" | "nav.window" | "nav.mouse" | "nav.launcher" | "nav.general";
 
 interface NavItem {
   id: NavSection;
-  label: string;
+  labelKey: NavLabelKey;
   icon: IconName;
 }
 
 const WORKSPACE_NAV: readonly NavItem[] = [
-  { id: "overview", label: "总览", icon: "overview" },
-  { id: "window", label: "窗口操控", icon: "window" },
-  { id: "mouse", label: "鼠标增强", icon: "mouse" },
-  { id: "launcher", label: "快捷启动", icon: "launcher" },
+  { id: "overview", labelKey: "nav.overview", icon: "overview" },
+  { id: "window", labelKey: "nav.window", icon: "window" },
+  { id: "mouse", labelKey: "nav.mouse", icon: "mouse" },
+  { id: "launcher", labelKey: "nav.launcher", icon: "launcher" },
 ];
 
 const SYSTEM_NAV: readonly NavItem[] = [
-  { id: "general", label: "通用", icon: "general" },
+  { id: "general", labelKey: "nav.general", icon: "general" },
 ];
 
 function PageScroll(props: { children: JSX.Element }) {
@@ -93,7 +96,7 @@ function SidebarNavItem(props: {
   return (
     <Button
       onPress={props.onPress}
-      accessibilityLabel={props.item.label}
+      accessibilityLabel={t(props.item.labelKey)}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -130,7 +133,7 @@ function SidebarNavItem(props: {
             color: props.selected ? pal().textPrimary : pal().textSecondary,
           }}
         >
-          {props.item.label}
+          {t(props.item.labelKey)}
         </Text>
       </View>
 
@@ -156,6 +159,8 @@ function MainApp() {
 
   // Initialize saved preferences and start native macOS engine.
   initializeStore();
+  void initializeI18n();
+  startNativeLocalizationSync();
 
   const windowVisible = computed(() => win.state()?.visible ?? true);
   const windowFocused = computed(() => win.state()?.focused ?? true);
@@ -305,51 +310,51 @@ function MainApp() {
       icon: trayIcon,
       tooltip: masterEnabled
         ? ready
-          ? "BetterMac — 运行中"
-          : "BetterMac — 待授权"
-        : "BetterMac — 已暂停",
+          ? t("tray.tooltipRunning")
+          : t("tray.tooltipNeedsAuth")
+        : t("tray.tooltipPaused"),
       onClick: () => (visible ? hideSettingsWindow() : showSettingsWindow()),
       menu: [
         {
-          label: visible ? "隐藏控制面板" : "打开 BetterMac",
+          label: visible ? t("tray.hidePanel") : t("tray.openApp"),
           onSelect: () => (visible ? hideSettingsWindow() : showSettingsWindow()),
         },
         { type: "separator" },
         {
-          label: "启用 BetterMac",
+          label: t("tray.enableApp"),
           checked: masterEnabled,
           onSelect: () => setMasterEnabled(!masterEnabled),
         },
         {
-          label: "窗口操控 (移动 / 缩放)",
+          label: t("tray.windowControl"),
           checked: windowEnabled,
           disabled: !masterEnabled,
           onSelect: () => updateWindowConfig({ enabled: !windowEnabled }),
         },
         {
-          label: "鼠标增强 (滚轮 / 指针 / 按键)",
+          label: t("tray.mouseEnhance"),
           checked: mouseEnabled,
           disabled: !masterEnabled,
           onSelect: () => updateMouseConfig({ enabled: !mouseEnabled }),
         },
         {
-          label: "快捷启动 (按住空格直达)",
+          label: t("tray.quickLauncher"),
           checked: launcherEnabled,
           disabled: !masterEnabled,
           onSelect: () => updateLauncherConfig({ enabled: !launcherEnabled }),
         },
         { type: "separator" },
         {
-          label: "登录时启动",
+          label: t("tray.launchAtLogin"),
           checked: loginEnabled,
           onSelect: () => handleToggleLogin(!loginEnabled),
         },
         {
-          label: "检查更新…",
+          label: t("tray.checkUpdates"),
           onSelect: () => void checkForUpdatesManually(),
         },
         {
-          label: "退出 BetterMac",
+          label: t("tray.quit"),
           shortcut: "mod+q",
           onSelect: () => {
             BetterMacEngine.shutdown();
@@ -372,7 +377,7 @@ function MainApp() {
           { role: "hideOthers" },
           { type: "separator" },
           {
-            label: "退出 BetterMac",
+            label: t("tray.quit"),
             shortcut: "mod+q",
             onSelect: () => {
               BetterMacEngine.shutdown();
@@ -382,9 +387,9 @@ function MainApp() {
         ],
       },
       {
-        label: "窗口",
+        label: t("menu.window"),
         submenu: [
-          { label: "隐藏到菜单栏", shortcut: "mod+w", onSelect: hideSettingsWindow },
+          { label: t("menu.hideToMenuBar"), shortcut: "mod+w", onSelect: hideSettingsWindow },
           { role: "minimize" },
         ],
       },
@@ -411,10 +416,10 @@ function MainApp() {
   };
 
   const masterSubtitle = () => {
-    if (!config().masterEnabled) return "已暂停";
-    if (!status().accessibilityTrusted) return "待授权 · 未生效";
-    if (!status().tapRunning) return "钩子未激活";
-    return `运行中 · ${activeModuleCount()}/3`;
+    if (!config().masterEnabled) return t("nav.statusPaused");
+    if (!status().accessibilityTrusted) return t("nav.statusNeedsAuth");
+    if (!status().tapRunning) return t("nav.statusTapInactive");
+    return t("nav.statusRunning", { active: activeModuleCount() });
   };
 
   return (
@@ -498,7 +503,7 @@ function MainApp() {
                 paddingBottom: 5,
               }}
             >
-              功能模块
+              {t("nav.workspace")}
             </Text>
             <Each of={WORKSPACE_NAV}>
               {(item) => (
@@ -524,7 +529,7 @@ function MainApp() {
                 paddingBottom: 5,
               }}
             >
-              偏好设置
+              {t("nav.preferences")}
             </Text>
             <Each of={SYSTEM_NAV}>
               {(item) => (
@@ -574,7 +579,7 @@ function MainApp() {
               />
               <View style={{ gap: 1 }}>
                 <Text style={{ fontSize: 12.5, fontWeight: "600", color: pal().textPrimary }}>
-                  总开关
+                  {t("nav.masterSwitch")}
                 </Text>
                 <Text style={{ fontSize: 10.5, color: pal().textMuted }}>
                   {masterSubtitle()}
@@ -583,7 +588,7 @@ function MainApp() {
             </View>
             <GlassSwitch
               checked={config().masterEnabled}
-              accessibilityLabel="全局启用 BetterMac"
+              accessibilityLabel={t("nav.masterEnableA11y")}
               onChange={setMasterEnabled}
             />
           </View>

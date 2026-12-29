@@ -1,9 +1,10 @@
 import { View } from "nsh";
+import { t } from "../i18n";
 import {
   applySmoothPreset,
-  BUTTON_ACTION_OPTIONS,
   config,
   getModuleRuntimeState,
+  getMouseButtonActionOptions,
   isEngineReady,
   openAccessibilitySettings,
   requestAccessibilityPermission,
@@ -24,12 +25,14 @@ import { MouseGesturesSection } from "../ui/MouseGesturesSection";
 import { PageHeader } from "../ui/PageHeader";
 import { SettingRow } from "../ui/SettingRow";
 
-const SMOOTH_PRESET_OPTIONS = [
-  { value: "crisp" as SmoothPreset, label: "利落" },
-  { value: "balanced" as SmoothPreset, label: "均衡" },
-  { value: "silky" as SmoothPreset, label: "丝滑" },
-  { value: "custom" as SmoothPreset, label: "自定义" },
-];
+function getSmoothPresetOptions() {
+  return [
+    { value: "crisp" as SmoothPreset, label: t("mouse.presetCrisp") },
+    { value: "balanced" as SmoothPreset, label: t("mouse.presetBalanced") },
+    { value: "silky" as SmoothPreset, label: t("mouse.presetSilky") },
+    { value: "custom" as SmoothPreset, label: t("mouse.presetCustom") },
+  ];
+}
 
 export function MouseEnhancePage() {
   const m = () => config().mouse;
@@ -41,12 +44,12 @@ export function MouseEnhancePage() {
     <View style={{ gap: 18 }}>
       {/* Spacious macOS native header */}
       <PageHeader
-        title="鼠标增强"
-        subtitle="独立增强外接鼠标滚轮、平滑滚动、指针曲线与侧键，不干扰触控板。"
+        title={t("mouse.pageTitle")}
+        subtitle={t("mouse.pageSubtitle")}
         toggle={{
           checked: m().enabled,
           disabled: !config().masterEnabled,
-          label: "启用鼠标增强模块",
+          label: t("mouse.enableModuleA11y"),
           runtimeState: runtimeState(),
           onRequestAuth: requestAccessibilityPermission,
           onChange: (v) => {
@@ -62,32 +65,32 @@ export function MouseEnhancePage() {
           icon="shield"
           title={
             st().accessibilityTrusted
-              ? "全局事件钩子未就绪"
-              : "需要辅助功能授权"
+              ? t("overview.permTitleTapNotReady")
+              : t("window.authTitleAccessibility")
           }
           subtitle={
             st().accessibilityTrusted
-              ? "请在系统设置中重新勾选 BetterMac 后生效。"
-              : "鼠标滚轮与侧键增强依赖辅助功能权限，授权后立即生效。"
+              ? t("window.authSubtitleTap")
+              : t("mouse.authSubtitleAccessibility")
           }
-          badge="待授权"
+          badge={t("common.pendingAuth")}
           badgeTone="warning"
           headerRight={
             <View style={{ flexDirection: "row", gap: 8 }}>
               <GlassButton
-                label="请求授权"
+                label={t("common.requestPermission")}
                 variant="primary"
                 compact
                 onPress={requestAccessibilityPermission}
               />
-              <GlassButton label="系统设置" compact onPress={openAccessibilitySettings} />
+              <GlassButton label={t("common.systemSettings")} compact onPress={openAccessibilitySettings} />
             </View>
           }
         />
       </If>
 
       {/* Scrolling card with 120Hz interpolation guide */}
-      <GlassCard icon="scrollVertical" title="滚轮方向与平滑滚动" subtitle="仅作用于外接离散滚轮，触控板与妙控鼠标保持原生。">
+      <GlassCard icon="scrollVertical" title={t("mouse.scrollCardTitle")} subtitle={t("mouse.scrollCardSubtitle")}>
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="mouse-scroll"
@@ -107,13 +110,13 @@ export function MouseEnhancePage() {
 
           <SettingRow
             icon="scrollVertical"
-            title="垂直滚轮独立反向"
+            title={t("mouse.reverseVertical")}
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
                 checked={m().reverseVertical}
                 disabled={moduleDisabled()}
-                accessibilityLabel="垂直滚轮独立反向"
+                accessibilityLabel={t("mouse.reverseVertical")}
                 onChange={(v) => updateMouseConfig({ reverseVertical: v })}
               />
             }
@@ -121,13 +124,13 @@ export function MouseEnhancePage() {
           <GlassDivider />
           <SettingRow
             icon="scrollHorizontal"
-            title="水平滚轮独立反向"
+            title={t("mouse.reverseHorizontal")}
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
                 checked={m().reverseHorizontal}
                 disabled={moduleDisabled()}
-                accessibilityLabel="水平滚轮独立反向"
+                accessibilityLabel={t("mouse.reverseHorizontal")}
                 onChange={(v) => updateMouseConfig({ reverseHorizontal: v })}
               />
             }
@@ -135,14 +138,14 @@ export function MouseEnhancePage() {
           <GlassDivider />
           <SettingRow
             icon="bolt"
-            title="120Hz 物理惯性平滑滚动"
+            title={t("mouse.smoothScrollTitle")}
             badge="120Hz"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
                 checked={m().smoothScroll}
                 disabled={moduleDisabled()}
-                accessibilityLabel="启用平滑滚动"
+                accessibilityLabel={t("mouse.smoothScrollEnableA11y")}
                 onChange={(v) => {
                   animateSectionLayout();
                   updateMouseConfig({ smoothScroll: v });
@@ -155,7 +158,7 @@ export function MouseEnhancePage() {
             <View style={{ gap: 14, paddingTop: 4 }}>
               <GlassSegment
                 value={m().smoothPreset}
-                options={SMOOTH_PRESET_OPTIONS}
+                options={getSmoothPresetOptions()}
                 disabled={moduleDisabled()}
                 onChange={(preset) => {
                   animateSectionLayout();
@@ -166,7 +169,7 @@ export function MouseEnhancePage() {
               <If when={m().smoothPreset === "custom"}>
                 <View style={{ gap: 14, paddingTop: 4 }}>
                   <GlassSlider
-                    label="滚动速度倍率"
+                    label={t("mouse.scrollSpeed")}
                     value={m().scrollSpeed}
                     valueText={`${m().scrollSpeed.toFixed(2)}×`}
                     min={0.4}
@@ -176,7 +179,7 @@ export function MouseEnhancePage() {
                     onChange={(v) => updateMouseConfig({ scrollSpeed: Number(v.toFixed(2)) })}
                   />
                   <GlassSlider
-                    label="缓动持续时长"
+                    label={t("mouse.scrollDuration")}
                     value={m().scrollDurationMs}
                     valueText={`${Math.round(m().scrollDurationMs)} ms`}
                     min={100}
@@ -186,7 +189,7 @@ export function MouseEnhancePage() {
                     onChange={(v) => updateMouseConfig({ scrollDurationMs: Math.round(v) })}
                   />
                   <GlassSlider
-                    label="连续快滚加速"
+                    label={t("mouse.scrollAcceleration")}
                     value={m().scrollAcceleration}
                     valueText={`${m().scrollAcceleration.toFixed(2)}×`}
                     min={1.0}
@@ -203,13 +206,13 @@ export function MouseEnhancePage() {
           <GlassDivider />
           <SettingRow
             icon="scrollHorizontal"
-            title="Shift + 滚轮横向滚动"
+            title={t("mouse.shiftHorizontalTitle")}
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
                 checked={m().shiftHorizontalScroll}
                 disabled={moduleDisabled()}
-                accessibilityLabel="Shift 滚轮横向滚动"
+                accessibilityLabel={t("mouse.shiftHorizontalA11y")}
                 onChange={(v) => updateMouseConfig({ shiftHorizontalScroll: v })}
               />
             }
@@ -217,14 +220,14 @@ export function MouseEnhancePage() {
           <GlassDivider />
           <SettingRow
             icon="crosshair"
-            title="Option + 滚轮精细慢滚"
+            title={t("mouse.optionPreciseTitle")}
             badge="35%"
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
                 checked={m().optionPreciseScroll}
                 disabled={moduleDisabled()}
-                accessibilityLabel="Option 滚轮精细慢滚"
+                accessibilityLabel={t("mouse.optionPreciseA11y")}
                 onChange={(v) => updateMouseConfig({ optionPreciseScroll: v })}
               />
             }
@@ -233,7 +236,7 @@ export function MouseEnhancePage() {
       </GlassCard>
 
       {/* Pointer & micro-switch with curve + debounce illustration */}
-      <GlassCard icon="gauge" title="指针曲线与微动保护" subtitle="移除指针非线性加速，过滤老化微动误双击。">
+      <GlassCard icon="gauge" title={t("mouse.pointerCardTitle")} subtitle={t("mouse.pointerCardSubtitle")}>
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="mouse-pointer"
@@ -249,13 +252,13 @@ export function MouseEnhancePage() {
 
           <SettingRow
             icon="gauge"
-            title="禁用鼠标指针加速度"
+            title={t("mouse.disableAccelTitle")}
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
                 checked={m().disablePointerAcceleration}
                 disabled={moduleDisabled()}
-                accessibilityLabel="禁用指针加速度"
+                accessibilityLabel={t("mouse.disableAccelA11y")}
                 onChange={(v) => updateMouseConfig({ disablePointerAcceleration: v })}
               />
             }
@@ -263,7 +266,7 @@ export function MouseEnhancePage() {
 
           <If when={!m().disablePointerAcceleration}>
             <GlassSlider
-              label="指针速度倍率"
+              label={t("mouse.pointerSpeed")}
               value={m().pointerSpeed}
               valueText={`${m().pointerSpeed.toFixed(2)}×`}
               min={0.4}
@@ -278,13 +281,13 @@ export function MouseEnhancePage() {
 
           <SettingRow
             icon="shield"
-            title="防微动双击消抖"
+            title={t("mouse.debounceTitle")}
             disabled={moduleDisabled()}
             right={
               <GlassSwitch
                 checked={m().debounceEnabled}
                 disabled={moduleDisabled()}
-                accessibilityLabel="防微动双击消抖"
+                accessibilityLabel={t("mouse.debounceTitle")}
                 onChange={(v) => {
                   animateSectionLayout();
                   updateMouseConfig({ debounceEnabled: v });
@@ -295,7 +298,7 @@ export function MouseEnhancePage() {
 
           <If when={m().debounceEnabled}>
             <GlassSlider
-              label="消抖时间窗口"
+              label={t("mouse.debounceWindow")}
               value={m().debounceMs}
               valueText={`${m().debounceMs} ms`}
               min={15}
@@ -311,7 +314,7 @@ export function MouseEnhancePage() {
       <MouseGesturesSection moduleDisabled={moduleDisabled()} />
 
       {/* Button mapping with side-button diagram */}
-      <GlassCard icon="mouse" title="鼠标按键映射" subtitle="自定义外接鼠标侧键与中键的单击动作；若同时启用拖动手势，短按仍触发此动作。">
+      <GlassCard icon="mouse" title={t("mouse.buttonsCardTitle")} subtitle={t("mouse.buttonsCardSubtitle")}>
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="mouse-buttons"
@@ -326,14 +329,14 @@ export function MouseEnhancePage() {
 
           <SettingRow
             icon="arrowBack"
-            title="侧键 4（后退键）"
+            title={t("mouse.button4Title")}
             disabled={moduleDisabled()}
             right={
               <GlassSelect
                 value={m().button4Action}
-                options={BUTTON_ACTION_OPTIONS}
+                options={getMouseButtonActionOptions()}
                 disabled={moduleDisabled()}
-                accessibilityLabel="侧键 4 映射动作"
+                accessibilityLabel={t("mouse.button4A11y")}
                 onChange={(action) => updateMouseConfig({ button4Action: action })}
               />
             }
@@ -341,14 +344,14 @@ export function MouseEnhancePage() {
           <GlassDivider />
           <SettingRow
             icon="arrowForward"
-            title="侧键 5（前进键）"
+            title={t("mouse.button5Title")}
             disabled={moduleDisabled()}
             right={
               <GlassSelect
                 value={m().button5Action}
-                options={BUTTON_ACTION_OPTIONS}
+                options={getMouseButtonActionOptions()}
                 disabled={moduleDisabled()}
-                accessibilityLabel="侧键 5 映射动作"
+                accessibilityLabel={t("mouse.button5A11y")}
                 onChange={(action) => updateMouseConfig({ button5Action: action })}
               />
             }
@@ -356,14 +359,14 @@ export function MouseEnhancePage() {
           <GlassDivider />
           <SettingRow
             icon="mouseMiddle"
-            title="中键（滚轮按下）"
+            title={t("mouse.middleButtonTitle")}
             disabled={moduleDisabled()}
             right={
               <GlassSelect
                 value={m().middleButtonAction}
-                options={BUTTON_ACTION_OPTIONS}
+                options={getMouseButtonActionOptions()}
                 disabled={moduleDisabled()}
-                accessibilityLabel="中键映射动作"
+                accessibilityLabel={t("mouse.middleButtonA11y")}
                 onChange={(action) => updateMouseConfig({ middleButtonAction: action })}
               />
             }

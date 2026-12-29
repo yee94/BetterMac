@@ -13,10 +13,18 @@ import {
   status,
 } from "../state/store";
 import { checkForUpdatesManually, currentVersion } from "../state/updater";
+import {
+  getLanguageOptions,
+  languagePreference,
+  type LanguagePreference,
+  setLanguagePreference,
+  t,
+} from "../i18n";
 import { supportsLiquidGlass, usePalette } from "../theme/tokens";
 import { FeatureIllustration } from "../ui/FeatureIllustration";
 import { GlassButton } from "../ui/GlassButton";
 import { GlassCard, GlassDivider } from "../ui/GlassCard";
+import { GlassSelect } from "../ui/GlassSelect";
 import { GlassSwitch } from "../ui/GlassSwitch";
 import { PageHeader } from "../ui/PageHeader";
 import { SettingRow } from "../ui/SettingRow";
@@ -70,9 +78,9 @@ export function GeneralPage(props: GeneralPageProps) {
   return (
     <View style={{ gap: 18 }}>
       {/* Spacious macOS native header */}
-      <PageHeader title="通用与系统" subtitle="启动行为、系统权限状态与冲突诊断。" />
+      <PageHeader title={t("general.pageTitle")} subtitle={t("general.pageSubtitle")} />
 
-      <GlassCard icon="general" title="应用行为">
+      <GlassCard icon="general" title={t("general.behaviorCardTitle")}>
         <View style={{ gap: 14 }}>
           <FeatureIllustration
             name="general-glass"
@@ -82,64 +90,93 @@ export function GeneralPage(props: GeneralPageProps) {
 
           <SettingRow
             icon="power"
-            title="登录 macOS 时自动启动"
+            title={t("general.launchAtLogin")}
             right={
               <GlassSwitch
                 checked={props.launchAtLogin}
-                accessibilityLabel="登录时自动启动"
+                accessibilityLabel={t("general.launchAtLoginA11y")}
                 onChange={props.onToggleLaunchAtLogin}
               />
             }
           />
           <GlassDivider />
           <SettingRow
+            icon="globe"
+            title={t("general.languageTitle")}
+            right={
+              <GlassSelect<LanguagePreference>
+                value={languagePreference()}
+                options={getLanguageOptions()}
+                accessibilityLabel={t("general.languageA11y")}
+                onChange={setLanguagePreference}
+              />
+            }
+          />
+          <GlassDivider />
+          <SettingRow
             icon="dock"
-            title="动态程序坞与菜单栏常驻"
-            description="关窗后隐藏 Dock 图标，仅留菜单栏常驻。"
-            badge="动态 Dock"
+            title={t("general.dynamicDockTitle")}
+            description={t("general.dynamicDockDesc")}
+            badge={t("general.dynamicDockBadge")}
           />
           <GlassDivider />
           <SettingRow
             icon="sparkles"
-            title="原生液态玻璃渲染"
+            title={t("general.liquidGlassTitle")}
             badge={supportsLiquidGlass() ? `Liquid Glass · macOS ${platform.version}` : "Blur"}
           />
           <GlassDivider />
           <SettingRow
             icon="rotateCcw"
-            title="检查更新"
-            description={currentVersion() ? `当前版本 ${currentVersion()}，更新来自 GitHub Releases。` : "更新来自 GitHub Releases。"}
-            right={<GlassButton label="检查更新" compact onPress={checkForUpdatesManually} />}
+            title={t("general.checkUpdatesTitle")}
+            description={
+              currentVersion()
+                ? t("general.checkUpdatesDescVersion", { version: currentVersion()! })
+                : t("general.checkUpdatesDescFallback")
+            }
+            right={
+              <GlassButton
+                label={t("general.checkUpdatesButton")}
+                compact
+                onPress={checkForUpdatesManually}
+              />
+            }
           />
         </View>
       </GlassCard>
 
       <GlassCard
         icon="shield"
-        title="权限与冲突检查"
-        subtitle="以系统真实授权和事件钩子状态为准。"
-        headerRight={<GlassButton label="刷新状态" compact onPress={refreshStatus} />}
+        title={t("general.permissionsCardTitle")}
+        subtitle={t("general.permissionsCardSubtitle")}
+        headerRight={
+          <GlassButton label={t("common.refreshStatus")} compact onPress={refreshStatus} />
+        }
       >
         <View style={{ gap: 14 }}>
           <SettingRow
             icon="accessibility"
             iconTone={st().accessibilityTrusted ? "success" : "warning"}
-            title="辅助功能权限"
+            title={t("general.accessibilityTitle")}
             right={
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <StatusChip
-                  label={st().accessibilityTrusted ? "已授权" : "待授权"}
+                  label={st().accessibilityTrusted ? t("common.granted") : t("common.pendingAuth")}
                   tone={st().accessibilityTrusted ? "success" : "warning"}
                 />
                 <If when={!st().accessibilityTrusted}>
                   <GlassButton
-                    label="请求授权"
+                    label={t("common.requestPermission")}
                     variant="primary"
                     compact
                     onPress={requestAccessibilityPermission}
                   />
                 </If>
-                <GlassButton label="系统设置" compact onPress={openAccessibilitySettings} />
+                <GlassButton
+                  label={t("common.systemSettings")}
+                  compact
+                  onPress={openAccessibilitySettings}
+                />
               </View>
             }
           />
@@ -147,22 +184,28 @@ export function GeneralPage(props: GeneralPageProps) {
           <SettingRow
             icon="keyboard"
             iconTone={st().inputMonitoringGranted ? "success" : "warning"}
-            title="输入监控权限"
+            title={t("general.inputMonitoringTitle")}
             right={
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <StatusChip
-                  label={st().inputMonitoringGranted ? "已授权" : "待授权"}
+                  label={
+                    st().inputMonitoringGranted ? t("common.granted") : t("common.pendingAuth")
+                  }
                   tone={st().inputMonitoringGranted ? "success" : "warning"}
                 />
                 <If when={!st().inputMonitoringGranted}>
                   <GlassButton
-                    label="请求授权"
+                    label={t("common.requestPermission")}
                     variant="primary"
                     compact
                     onPress={requestInputMonitoringPermission}
                   />
                 </If>
-                <GlassButton label="系统设置" compact onPress={openInputMonitoringSettings} />
+                <GlassButton
+                  label={t("common.systemSettings")}
+                  compact
+                  onPress={openInputMonitoringSettings}
+                />
               </View>
             }
           />
@@ -170,15 +213,15 @@ export function GeneralPage(props: GeneralPageProps) {
           <SettingRow
             icon="activity"
             iconTone={st().tapRunning ? "success" : "warning"}
-            title="全局事件钩子"
+            title={t("general.eventTapTitle")}
             description={!st().tapRunning && st().lastError ? st().lastError! : undefined}
             right={
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <StatusChip
-                  label={st().tapRunning ? "运行中" : "未就绪"}
+                  label={st().tapRunning ? t("common.running") : t("common.notReady")}
                   tone={st().tapRunning ? "success" : "warning"}
                 />
-                <GlassButton label="刷新状态" compact onPress={refreshStatus} />
+                <GlassButton label={t("common.refreshStatus")} compact onPress={refreshStatus} />
               </View>
             }
           />
@@ -186,16 +229,22 @@ export function GeneralPage(props: GeneralPageProps) {
           <SettingRow
             icon="hand"
             iconTone={st().systemDragGestureEnabled ? "warning" : "success"}
-            title="系统原生窗口拖移手势"
-            description={st().systemDragGestureEnabled ? "与 Ctrl + Cmd 冲突" : undefined}
+            title={t("general.systemDragTitle")}
+            description={
+              st().systemDragGestureEnabled ? t("general.systemDragConflict") : undefined
+            }
             right={
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <StatusChip
-                  label={st().systemDragGestureEnabled ? "有冲突" : "正常"}
+                  label={st().systemDragGestureEnabled ? t("common.conflict") : t("common.normal")}
                   tone={st().systemDragGestureEnabled ? "warning" : "success"}
                 />
                 <If when={st().systemDragGestureEnabled}>
-                  <GlassButton label="关闭冲突" compact onPress={disableSystemDragGesture} />
+                  <GlassButton
+                    label={t("general.systemDragDisable")}
+                    compact
+                    onPress={disableSystemDragGesture}
+                  />
                 </If>
               </View>
             }
@@ -203,15 +252,15 @@ export function GeneralPage(props: GeneralPageProps) {
         </View>
       </GlassCard>
 
-      <GlassCard icon="rotateCcw" title="重置与退出">
+      <GlassCard icon="rotateCcw" title={t("general.resetCardTitle")}>
         <SettingRow
           icon="rotateCcw"
-          title="恢复默认设置"
+          title={t("general.resetTitle")}
           right={
             <View style={{ flexDirection: "row", gap: 8 }}>
-              <GlassButton label="恢复默认" compact onPress={resetAllConfig} />
+              <GlassButton label={t("general.resetButton")} compact onPress={resetAllConfig} />
               <GlassButton
-                label="退出 BetterMac"
+                label={t("general.quitButton")}
                 variant="danger"
                 compact
                 onPress={() => {

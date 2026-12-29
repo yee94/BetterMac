@@ -6,7 +6,7 @@ pub mod engine;
 pub mod ffi;
 pub mod icons;
 pub mod pointer;
-mod preview;
+pub mod preview;
 mod mouse_gesture;
 mod snap;
 mod window_shortcuts;

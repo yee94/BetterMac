@@ -1,5 +1,6 @@
 import { effect, Image, type Point, Text, View } from "nsh";
 import { currentWindow, displays, isAvailable, type Display } from "nsh/desktop";
+import { displayBindingLabel, t } from "../i18n";
 import {
   config,
   getTargetIconUri,
@@ -59,14 +60,14 @@ function formatBindingSubtitle(binding: LauncherBinding): string {
   if (binding.actionType === "group") {
     const enabledChildren = (binding.children ?? []).filter((c) => c.enabled);
     if (enabledChildren.length === 0) {
-      return "空分组";
+      return t("launcher.hud.emptyGroup");
     }
     const preview = enabledChildren
       .slice(0, 4)
-      .map((c) => `${c.key} ${c.label}`)
+      .map((c) => `${c.key} ${displayBindingLabel(c)}`)
       .join(" · ");
     return enabledChildren.length > 4
-      ? `${preview} · 等 ${enabledChildren.length} 项`
+      ? t("launcher.previewMore", { preview, count: enabledChildren.length })
       : preview;
   }
   if (binding.actionType === "folder") {
@@ -87,15 +88,15 @@ function formatBindingSubtitle(binding: LauncherBinding): string {
 function formatActionTypeTag(binding: LauncherBinding): string {
   switch (binding.actionType) {
     case "group":
-      return "分组";
+      return t("launcher.typeGroup");
     case "folder":
-      return "目录";
+      return t("launcher.typeFolder");
     case "url":
-      return "网页";
+      return t("launcher.typeUrl");
     case "command":
-      return "命令";
+      return t("launcher.typeCommand");
     default:
-      return "应用";
+      return t("launcher.typeApp");
   }
 }
 
@@ -328,13 +329,13 @@ export function LauncherHud() {
                     numberOfLines: 1,
                   }}
                 >
-                  快捷直达
+                  {t("launcher.hud.title")}
                 </Text>
               }
             >
               <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Text style={{ fontSize: 13.5, fontWeight: "500", color: colors.textSecondary }}>
-                  快捷直达
+                  {t("launcher.hud.title")}
                 </Text>
                 <Each of={groupChain()} key={(g) => g.id}>
                   {(grp) => (
@@ -349,7 +350,7 @@ export function LauncherHud() {
                           numberOfLines: 1,
                         }}
                       >
-                        {grp().label}
+                        {displayBindingLabel(grp())}
                       </Text>
                     </View>
                   )}
@@ -361,7 +362,7 @@ export function LauncherHud() {
               when={isPreviewMode()}
               else={
                 <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
-                  {inSubgroup() ? "松手后仍可按子键" : "松手隐藏"}
+                  {inSubgroup() ? t("launcher.hud.hintSubgroup") : t("launcher.hud.hintRoot")}
                 </Text>
               }
             >
@@ -376,7 +377,7 @@ export function LauncherHud() {
                 }}
               >
                 <Text style={{ fontSize: 10.5, fontWeight: "500", color: colors.textSecondary }}>
-                  预览
+                  {t("launcher.hud.previewBadge")}
                 </Text>
               </View>
             </If>
@@ -417,10 +418,10 @@ export function LauncherHud() {
                   />
                 </View>
                 <Text style={{ fontSize: 13, fontWeight: "500", color: colors.textPrimary }}>
-                  {inSubgroup() ? "该分组暂无可用子项" : "尚未配置快捷映射"}
+                  {inSubgroup() ? t("launcher.hud.emptySubgroupTitle") : t("launcher.hud.emptyRootTitle")}
                 </Text>
                 <Text style={{ fontSize: 11.5, color: colors.textSecondary, textAlign: "center" }}>
-                  请在「快捷启动」页面添加应用、目录或分组。
+                  {t("launcher.hud.emptyHint")}
                 </Text>
               </View>
             }
@@ -438,13 +439,15 @@ export function LauncherHud() {
               <Each of={activeBindings()} key={(b) => b.id}>
                 {(b) => {
                   const isGroup = () => b().actionType === "group";
+                  const label = () => displayBindingLabel(b());
                   const subtitle = () => formatBindingSubtitle(b());
                   const isRecent = () =>
                     !isPreviewMode() &&
                     hudState().triggerSeq > 0 &&
                     hudState().lastTriggeredKey?.toUpperCase() === b().key.toUpperCase() &&
                     (!hudState().lastTriggeredLabel ||
-                      hudState().lastTriggeredLabel === b().label);
+                      hudState().lastTriggeredLabel === b().label ||
+                      hudState().lastTriggeredLabel === label());
 
                   return (
                     <View
@@ -476,7 +479,7 @@ export function LauncherHud() {
                             numberOfLines: 1,
                           }}
                         >
-                          {b().label}
+                          {label()}
                         </Text>
                         <If when={columns() === 1 && Boolean(subtitle())}>
                           <Text
@@ -551,7 +554,12 @@ export function LauncherHud() {
             }}
           >
             <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>
-              {`${activeBindings().length} 项${groupCount() ? ` · ${groupCount()} 个分组` : ""}`}
+              {groupCount()
+                ? t("launcher.hud.footerCountWithGroups", {
+                    count: activeBindings().length,
+                    groups: groupCount(),
+                  })
+                : t("launcher.hud.footerCount", { count: activeBindings().length })}
             </Text>
 
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
@@ -559,18 +567,22 @@ export function LauncherHud() {
                 when={inSubgroup()}
                 else={
                   <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>
-                    按对应键直达
+                    {t("launcher.hud.footerPressKey")}
                   </Text>
                 }
               >
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                  <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>返回</Text>
+                  <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>
+                    {t("launcher.hud.footerBack")}
+                  </Text>
                   <MiniKeycap label="⌫" />
                 </View>
               </If>
               <View style={{ width: 0.5, height: 11, backgroundColor: colors.divider }} />
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>取消</Text>
+                <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>
+                  {t("launcher.hud.footerCancel")}
+                </Text>
                 <MiniKeycap label="Esc" />
               </View>
             </View>
