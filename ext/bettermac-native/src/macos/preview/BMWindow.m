@@ -9,12 +9,14 @@ extern AXUIElementRef _AXUIElementCreateWithRemoteToken(CFDataRef) __attribute__
 typedef int BMCGSConnectionID;
 typedef BMCGSConnectionID (*BMSLSMainConnectionIDFn)(void);
 typedef CFArrayRef (*BMSLSCopySpacesForWindowsFn)(BMCGSConnectionID, int, CFArrayRef);
+typedef CGError (*BMSLSWindowIsOrderedInFn)(BMCGSConnectionID, CGWindowID, Boolean *);
 typedef CGError (*BMSLPSSetFrontProcessWithOptionsFn)(const ProcessSerialNumber *, CGWindowID, uint32_t);
 typedef CGError (*BMSLPSPostEventRecordToFn)(const ProcessSerialNumber *, uint8_t *);
 typedef OSStatus (*BMGetProcessForPIDFn)(pid_t, ProcessSerialNumber *);
 
 static BMSLSMainConnectionIDFn bmSLSMainConnectionID;
 static BMSLSCopySpacesForWindowsFn bmSLSCopySpacesForWindows;
+static BMSLSWindowIsOrderedInFn bmSLSWindowIsOrderedIn;
 static BMSLPSSetFrontProcessWithOptionsFn bmSLPSSetFrontProcessWithOptions;
 static BMSLPSPostEventRecordToFn bmSLPSPostEventRecordTo;
 static BMGetProcessForPIDFn bmGetProcessForPID;
@@ -26,6 +28,7 @@ static void BMLoadSkyLight(void) {
         if (sl) {
             bmSLSMainConnectionID = (BMSLSMainConnectionIDFn)dlsym(sl, "SLSMainConnectionID");
             bmSLSCopySpacesForWindows = (BMSLSCopySpacesForWindowsFn)dlsym(sl, "SLSCopySpacesForWindows");
+            bmSLSWindowIsOrderedIn = (BMSLSWindowIsOrderedInFn)dlsym(sl, "SLSWindowIsOrderedIn");
             bmSLPSSetFrontProcessWithOptions =
                 (BMSLPSSetFrontProcessWithOptionsFn)dlsym(sl, "_SLPSSetFrontProcessWithOptions");
             bmSLPSPostEventRecordTo = (BMSLPSPostEventRecordToFn)dlsym(sl, "SLPSPostEventRecordTo");
@@ -39,12 +42,19 @@ static void BMLoadSkyLight(void) {
     });
 }
 
-static BOOL BMWindowBelongsToAnySpace(CGWindowID wid) {
+static BOOL BMWindowIsOrderedInSpace(CGWindowID wid) {
     if (wid == kCGNullWindowID) return NO;
     BMLoadSkyLight();
     if (!bmSLSMainConnectionID || !bmSLSCopySpacesForWindows) return NO;
     BMCGSConnectionID cid = bmSLSMainConnectionID();
     if (!cid) return NO;
+    // Closed windows kept alive offscreen (e.g. WeChat after Cmd+W) may still report
+    // their previous Space ID, but WindowServer marks them as ordered out.
+    if (bmSLSWindowIsOrderedIn) {
+        Boolean orderedIn = false;
+        if (bmSLSWindowIsOrderedIn(cid, wid, &orderedIn) == kCGErrorSuccess && !orderedIn)
+            return NO;
+    }
     NSArray *spaces = CFBridgingRelease(bmSLSCopySpacesForWindows(cid, 0x7, (__bridge CFArrayRef)@[@(wid)]));
     return spaces.count > 0;
 }
@@ -415,13 +425,13 @@ static void BMRecoverOtherSpaceWindows(NSRunningApplication *app,
     if (!cgRows.count) return;
     pid_t pid = app.processIdentifier;
 
-    // Only inspect CG windows that aren't already returned by standard AX AND belong to a Space.
+    // Only inspect CG windows that aren't already returned by standard AX AND are ordered-in on a Space.
     NSMutableDictionary<NSNumber *, NSDictionary *> *missingRows = [NSMutableDictionary dictionary];
     NSMutableArray<NSNumber *> *missingOrder = [NSMutableArray array];
     for (NSDictionary *row in cgRows) {
         NSNumber *wid = row[(__bridge id)kCGWindowNumber];
         if (!wid || [coveredWids containsObject:wid] || missingRows[wid]) continue;
-        if (!BMWindowBelongsToAnySpace(wid.unsignedIntValue)) continue;
+        if (!BMWindowIsOrderedInSpace(wid.unsignedIntValue)) continue;
         missingRows[wid] = row;
         [missingOrder addObject:wid];
     }
@@ -804,15 +814,17 @@ static BOOL BMApplyAction(BMWindow *window, BMWindowAction action) {
                 }
             }
 
-            // Use SkyLight to switch Spaces and transfer keyboard focus to the exact CGWindowID
-            // without pulling unrelated windows of the same app forward.
-            BOOL slsFocused = BMFocusWindowWithSkyLight(pid, targetWid);
-
             if (!element) {
+                if (!BMWindowIsOrderedInSpace(targetWid)) return NO;
+                BOOL slsFocused = BMFocusWindowWithSkyLight(pid, targetWid);
                 if (!slsFocused) return NO;
                 BMRememberWindow(nil, targetWid);
                 return YES;
             }
+
+            // Use SkyLight to switch Spaces and transfer keyboard focus to the exact CGWindowID
+            // without pulling unrelated windows of the same app forward.
+            BOOL slsFocused = BMFocusWindowWithSkyLight(pid, targetWid);
 
             // Also synchronize AX main/focused/raise state so AppKit/Electron/Chromium apps
             // update their internal key window even when SkyLight focus is unavailable.
@@ -1121,8 +1133,12 @@ BMAppToggleResult BMToggleAppWindows(pid_t pid) {
                         return;
                     }
                 }
-                BMActivateAppAllWindows(app);
-                result = app.active ? BMAppToggleRestored : BMAppToggleBackground;
+                if (complete) {
+                    result = BMAppToggleBackground;
+                } else {
+                    BMActivateAppAllWindows(app);
+                    result = app.active ? BMAppToggleRestored : BMAppToggleBackground;
+                }
                 return;
             }
 

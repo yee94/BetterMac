@@ -19,6 +19,22 @@ static BMWindow *makeWindow(pid_t pid, CGWindowID windowID, id element, BOOL foc
     return w;
 }
 
+static BMCGSConnectionID mockMainConnection(void) { return 1; }
+static CFArrayRef mockCopySpacesForWindows(BMCGSConnectionID cid, int selector, CFArrayRef wids) {
+    (void)cid; (void)selector;
+    NSArray *list = (__bridge NSArray *)wids;
+    NSNumber *wid = list.firstObject;
+    if (wid.unsignedIntValue == 701 || wid.unsignedIntValue == 702) {
+        return (__bridge_retained CFArrayRef)@[@1];
+    }
+    return (__bridge_retained CFArrayRef)@[];
+}
+static CGError mockWindowIsOrderedIn(BMCGSConnectionID cid, CGWindowID wid, Boolean *orderedIn) {
+    (void)cid;
+    if (orderedIn) *orderedIn = (wid == 702 || wid == 703);
+    return kCGErrorSuccess;
+}
+
 static void testLauncherWindowCycling(void) {
     // 1. Background 2-window app: W1 -> W2 -> W1 -> W2 in combo window (never hides).
     BMWindow *y1 = makeWindow(40, 101, @"y1", NO);
@@ -158,6 +174,21 @@ static void testLauncherWindowCycling(void) {
     NSDictionary *grouped = BMCandidateCGWindowsByPID(rawCG, [NSSet setWithObject:@88]);
     assert([grouped[@88] count] == 1);
     assert([grouped[@88][0][(__bridge id)kCGWindowNumber] unsignedIntValue] == 501);
+
+    // 10. Ordered-out windows (e.g. closed WeChat window still assigned to Space 1) must be excluded.
+    BMLoadSkyLight();
+    BMSLSMainConnectionIDFn savedConn = bmSLSMainConnectionID;
+    BMSLSCopySpacesForWindowsFn savedSpaces = bmSLSCopySpacesForWindows;
+    BMSLSWindowIsOrderedInFn savedOrdered = bmSLSWindowIsOrderedIn;
+    bmSLSMainConnectionID = mockMainConnection;
+    bmSLSCopySpacesForWindows = mockCopySpacesForWindows;
+    bmSLSWindowIsOrderedIn = mockWindowIsOrderedIn;
+    assert(!BMWindowIsOrderedInSpace(701)); // in Space 1, but ordered out (closed)
+    assert(BMWindowIsOrderedInSpace(702));  // in Space 1 and ordered in (visible / other Space)
+    assert(!BMWindowIsOrderedInSpace(703)); // ordered in, but no Space
+    bmSLSMainConnectionID = savedConn;
+    bmSLSCopySpacesForWindows = savedSpaces;
+    bmSLSWindowIsOrderedIn = savedOrdered;
 }
 
 int main(void) {

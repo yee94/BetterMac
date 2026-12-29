@@ -1,8 +1,8 @@
 {
   "name": "BetterMac",
   "id": "com.yee.bettermac",
-  "version": "1.1.14",
-  "build": 18,
+  "version": "1.1.15",
+  "build": 19,
   "icon": "assets/icon.png",
   "updater": {
     "github": "yee94/BetterMac"
